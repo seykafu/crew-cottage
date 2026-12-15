@@ -18,7 +18,10 @@ h1::before { content: "✦"; color: #ffc375; margin-right: 10px }
 #connection.online::before { background: #aada99; box-shadow: 0 0 8px #aada9980 }
 main { gap: 22px; align-items: flex-start }
 canvas { image-rendering: pixelated; box-sizing: content-box; display: block }
+/* game.js sizes the room. Until it has, this keeps it from widening the page on a phone. */
 main > canvas {
+  width: min(400px, calc(100vw - 36px));
+  aspect-ratio: 25 / 17;
   border: 4px solid #643c32;
   outline: 2px solid #db9e63;
   box-shadow: 0 8px #0e1d20;

@@ -65,7 +65,14 @@ function decode(file, colors) {
       if (opacity === 255) colors.add('#' + (indexed ? palette : pixels).toString('hex', offset, offset + 3))
     }
   }
-  return { width, height }
+  // '#rrggbb' of the pixel at x, y, or null where it is transparent.
+  function colorAt(x, y) {
+    const i = y * stride + 1 + x * step
+    const offset = indexed ? pixels[i] * 3 : i
+    const opacity = indexed ? (alpha?.[pixels[i]] ?? 255) : pixels[i + 3]
+    return opacity ? '#' + (indexed ? palette : pixels).toString('hex', offset, offset + 3) : null
+  }
+  return { width, height, colorAt }
 }
 
 function check(dir) {
@@ -95,7 +102,7 @@ function check(dir) {
       if (size && rect && !inside(rect, size.width, size.height)) errors.push(name + ' out of bounds')
     }
   }
-  const { audio, palette, errors: invalid } = validate(raw, { inspectImage })
+  const { audio, palette, outdated, errors: invalid } = validate(raw, { inspectImage })
   errors.push(...invalid)
   for (const file of Object.values(audio)) {
     if (!fs.statSync(path.join(dir, file), { throwIfNoEntry: false })?.isFile()) errors.push('Missing file ' + file)
@@ -106,11 +113,17 @@ function check(dir) {
   if (missing.length) errors.push('Missing from palette: ' + missing.join(', '))
   if (errors.length) throw Error(errors.join('\n'))
   console.log(images.size + ' PNGs, ' + colors.size + ' opaque colours, ' + Object.keys(audio).length + ' audio files')
+  // Art made to an earlier footprint still passes; say so, since the room now expects another size.
+  for (const note of outdated) console.log('older footprint: ' + note)
 }
 
-try {
-  check(path.resolve(process.argv[2] || path.join(__dirname, '../public/assets')))
-} catch (error) {
-  console.error(error.message)
-  process.exitCode = 1
+if (require.main === module) {
+  try {
+    check(path.resolve(process.argv[2] || path.join(__dirname, '../public/assets')))
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
 }
+
+module.exports = { decode }

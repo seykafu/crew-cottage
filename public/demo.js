@@ -11,7 +11,7 @@
     ['builder', 'Builder'], ['writer', 'Writer'], ['researcher', 'Researcher'],
     ['deep-researcher', 'Deep Researcher'], ['artist', 'Artist'], ['composer', 'Composer'], ['codex', 'Codex']
   ]
-  const DURATION_MS = 56000
+  const DURATION_MS = 64000
 
   // base: the wall-clock time of the first frame. Returns { frames, duration }, where each
   // frame is { at: ms after base, snapshot, history: { actor: entries } }.
@@ -162,6 +162,10 @@
       frames.push(JSON.parse(JSON.stringify({ at: seconds * 1000, snapshot: snapshot(), history })))
     }
 
+    // Everyone starts at the meeting table. The script then shows, in order: a handoff across
+    // the table and the walk to a desk; a second agent in parallel; Kasey leaving through the
+    // gate to visit a desk; a finish, the hop and the walk back; a visitor met at the gate;
+    // an alert; a lost run and a failure.
     let writer, first, second, astra, sol, temp
     at(0, () => prompt('s1', 'crew-cottage'))
     at(2, () => { session('s1').tool = { name: 'Read', short: 'Read', detail: 'DESIGN.md' } })
@@ -169,34 +173,37 @@
       session('s1').tool = null
       writer = handoff('writer', 'Writer', 'Draft the README', 's1')
     })
-    at(7, () => tool(writer, 'Read', 'README.md'))
-    at(9, () => tool(writer, 'Edit', 'README.md'))
-    at(10, () => { first = handoff('researcher', 'Researcher', 'Compare SSE reconnect options', 's1') })
-    at(11, () => { second = handoff('researcher', 'Researcher', 'Check Node 18 test runner flags', 's1') })
-    at(13, () => tool(writer, 'Write', 'CHANGELOG.md'))
-    at(17, () => tool(first, 'WebSearch', 'EventSource retry'))
-    at(18, () => { astra = handoff('codex', 'Astra', 'reducer-state-machine', 's1') })
+    at(6, () => tool(writer, 'Read', 'README.md'))
+    at(8, () => tool(writer, 'Edit', 'README.md'))
+    at(9, () => { first = handoff('researcher', 'Researcher', 'Compare SSE reconnect options', 's1') })
+    // The researcher is at the desk by now, so Kasey takes the second paper there himself.
+    at(12, () => {
+      tool(writer, 'Write', 'CHANGELOG.md')
+      second = handoff('researcher', 'Researcher', 'Check Node 18 test runner flags', 's1')
+    })
+    at(15, () => tool(first, 'WebSearch', 'EventSource retry'))
+    at(17, () => { astra = handoff('codex', 'Astra', 'reducer-state-machine', 's1') })
     at(20, () => tool(second, 'WebFetch', 'nodejs.org'))
     at(22, () => finish(writer, true,
       'README updated.\n\n- Added a "Run it" section with the port and the demo link\n' +
       '- Documented `npm run hooks` and `npm run unhooks`\n- Linked docs/DESIGN.md\n\nNothing else changed.'))
     at(24, () => prompt('s2', 'garden-notes'))
     at(25, () => { sol = handoff('codex', 'Sol', 'fixture-redactor', 's2') })
-    at(28, () => { temp = handoff('visitor', 'Explore', 'Find every drawSprite call', 's1') })
-    at(32, () => tool(temp, 'Grep', 'drawSprite'))
-    at(34, () => alertKasey('s1', 'Claude needs your permission to use Bash'))
-    at(35, () => tool(first, 'Read', 'notes.md'))
-    at(38, () => { session('s1').alert = null })
-    at(39, () => finish(astra, true,
+    at(31, () => { temp = handoff('visitor', 'Explore', 'Find every drawSprite call', 's1') })
+    at(38, () => tool(temp, 'Grep', 'drawSprite'))
+    at(40, () => alertKasey('s1', 'Claude needs your permission to use Bash'))
+    at(42, () => tool(first, 'Read', 'notes.md'))
+    at(44, () => { session('s1').alert = null })
+    at(45, () => finish(astra, true,
       'Implemented reduce() for agent, visitor and Codex runs.\n\nTests: 41 passed, 0 failed.\n' +
       'Open question: should a lost run keep its hot-desk slot?'))
-    at(42, () => finish(temp, true, 'drawSprite is called from render() and showRoster() in public/game.js.'))
-    at(45, () => finish(first, true,
+    at(48, () => finish(temp, true, 'drawSprite is called from render() and showRoster() in public/game.js.'))
+    at(51, () => finish(first, true,
       'EventSource reconnects on its own after about 3 s. Send `retry:` to tune it and an id per event ' +
       'only if replay is needed; the snapshot design does not need it.'))
-    at(47, () => lose(second))
-    at(49, () => finish(sol, false, 'Codex failed with status 1 and no report.', 'status 1'))
-    at(52, () => { session('s1').status = 'idle' })
+    at(53, () => lose(second))
+    at(55, () => finish(sol, false, 'Codex failed with status 1 and no report.', 'status 1'))
+    at(58, () => { session('s1').status = 'idle' })
     return { frames, duration: DURATION_MS }
   }
 

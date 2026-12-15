@@ -1,7 +1,8 @@
 import { createPanel } from './panel.js'
 
 // The animation model and the demo script are classic scripts loaded before this module.
-const { layout, characterPosition, chairPositions, frameAt, advance, effectsCursor, truncate, TILE } = globalThis.CrewAnim
+const { layout, characterPosition, chairPositions, frameAt, standFrame, advance, effectsCursor, truncate, roomSize,
+        isCrew, textWidth, boardSlates, boardLayout, TILE, WIDTH: W, HEIGHT: H } = globalThis.CrewAnim
 export { layout }
 
 const canvas = document.querySelector('main > canvas')
@@ -57,11 +58,16 @@ if (params.get('procedural') !== '1') {
   })
 }
 
+// Beside the panel on a wide page, where it also has to fit under the header without scrolling;
+// else the full width less the page padding and the frame. The width is the page's own, not
+// `innerWidth`: on a phone that one grows with whatever is too wide for the screen.
+const besidePanel = matchMedia('(min-width: 960px)')
 function resize() {
-  const space = innerWidth - (innerWidth >= 960 ? 372 : 24)
-  const scale = Math.max(1, Math.floor(space / 320))
-  canvas.style.width = 320 * scale + 'px'
-  canvas.style.height = 208 * scale + 'px'
+  const wide = besidePanel.matches
+  const page = document.documentElement.clientWidth
+  const { width, height } = roomSize(page - (wide ? 372 : 36), wide ? innerHeight - 120 : undefined)
+  canvas.style.width = width + 'px'
+  canvas.style.height = height + 'px'
 }
 resize()
 addEventListener('resize', resize)
@@ -78,6 +84,22 @@ const r = brush(ctx)
 
 function tile(name, x, y) {
   return drawSprite('tile', name, null, 0, null, x, y)
+}
+
+// Logical [width, height] of a tile's art once it has loaded, else null.
+function tileSize(name) {
+  const sprite = CrewAssets.lookup(assets, images, 'tile', name)
+  return sprite ? [sprite.rect[2] / assets.scale, sprite.rect[3] / assets.scale] : null
+}
+
+// Draws only rows `from` to `to` (logical, from the tile's top) of a tile's art.
+function tileRows(name, x, y, from, to) {
+  const sprite = CrewAssets.lookup(assets, images, 'tile', name)
+  if (!sprite) return false
+  const [sx, sy, sw] = sprite.rect, k = assets.scale
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(sprite.image, sx, sy + from * k, sw, (to - from) * k, x, y + from, sw / k, to - from)
+  return true
 }
 
 function windowPane(x, night, twilight) {
@@ -111,19 +133,39 @@ function windowPane(x, night, twilight) {
   }
 }
 
+// The rug lies under the meeting table and shows all round it. Art made to the smaller rug of
+// the old room would vanish under the table, so only the current footprint is drawn.
+function rug() {
+  const w = 192, h = 92
+  const x = layout.rug.x - w / 2, y = layout.rug.y - h / 2
+  if (tileSize('rug')?.join() === w + ',' + h && tile('rug', x, y)) return
+  // Woven rug with a fringe at each end
+  const p = brush(ctx, x, y)
+  for (let b = 2; b < h - 2; b += 3) p(paper, 0, b, w, 1)
+  p('#993f39', 4, 0, w - 8, h)
+  p('#ffba78', 7, 3, w - 14, h - 6)
+  p('#c55c45', 9, 5, w - 18, h - 10)
+  for (let a = 17; a < w - 17; a += 12) {
+    for (const b of [10, h - 11]) {
+      p(light, a, b - 2, 2, 5)
+      p(light, a - 2, b, 6, 1)
+    }
+  }
+}
+
 function room(night, twilight) {
   if (!tile('wall', 0, 0)) {
-    r('#f8dfad', 0, 0, 320, 48)
-    for (let x = 0; x < 320; x += 8) r('#efd29f', x, 0, 1, 43)
-    r(wood, 0, 0, 320, 4)
-    r(honey, 0, 3, 320, 1)
-    r(wood, 0, 42, 320, 6)
-    r(honey, 0, 43, 320, 2)
+    r('#f8dfad', 0, 0, W, 48)
+    for (let x = 0; x < W; x += 8) r('#efd29f', x, 0, 1, 43)
+    r(wood, 0, 0, W, 4)
+    r(honey, 0, 3, W, 1)
+    r(wood, 0, 42, W, 6)
+    r(honey, 0, 43, W, 2)
   }
   if (!tile('floor', 0, 48)) {
-    r('#ac603e', 0, 48, 320, 160)
-    for (let y = 49; y < 208; y += 8) {
-      for (let x = -((y * 3) % 40); x < 320; x += 40) {
+    r('#ac603e', 0, 48, W, H - 48)
+    for (let y = 49; y < H; y += 8) {
+      for (let x = -((y * 3) % 40); x < W; x += 40) {
         r(['#da8955','#e29a62','#e09259'][(x + y + 100) % 3], x, y, 39, 7)
         r('#efa86b', x, y, 39, 1)
         r('#cb794e', x + 4, y + 4, 7 + (x + 50) % 12, 1)
@@ -131,24 +173,19 @@ function room(night, twilight) {
       }
     }
   }
-  windowPane(16, night, twilight)
-  windowPane(218, night, twilight)
-  // Chalkboard and pinboard
-  if (!tile('chalkboard', 69, 7)) {
-    r(wood, 69, 7, 53, 32)
-    r(dark, 71, 9, 49, 28)
-  }
+  for (const x of layout.wall.windows) windowPane(x, night, twilight)
   chalkboard()
-  r(paper, 107, 36, 5, 1)
-  if (!tile('corkboard', 130, 6)) {
-    r(wood, 130, 6, 76, 33)
-    r('#c67b47', 132, 8, 72, 29)
+  const cork = layout.wall.corkboard
+  if (!tile('corkboard', cork.x, cork.y)) {
+    const p = brush(ctx, cork.x, cork.y)
+    p(wood, 0, 0, 76, 33)
+    p('#c67b47', 2, 2, 72, 29)
     for (let i = 0; i < 5; i++) {
-      const x = 136 + i * 13, y = 11 + i * 5 % 10
-      r(i % 2 ? '#ffda73' : paper, x, y, 10, 13)
-      r('#bb4735', x + 4, y, 2, 2)
-      r('#cc9f75', x + 2, y + 5, 6, 1)
-      r('#cc9f75', x + 2, y + 8, 4, 1)
+      const x = 6 + i * 13, y = 5 + i * 5 % 10
+      p(i % 2 ? '#ffda73' : paper, x, y, 10, 13)
+      p('#bb4735', x + 4, y, 2, 2)
+      p('#cc9f75', x + 2, y + 5, 6, 1)
+      p('#cc9f75', x + 2, y + 8, 4, 1)
     }
   }
   const x = layout.door[0] * 16 - 6
@@ -162,18 +199,79 @@ function room(night, twilight) {
     }
     r(gold, x + 20, 27, 3, 3)
   }
-  if (tile('rug', 85, 99)) return
-  // Woven rug
-  for (let y = 101; y < 154; y += 3) r(paper, 85, y, 134, 1)
-  r('#993f39', 89, 99, 126, 57)
-  r('#ffba78', 92, 102, 120, 51)
-  r('#c55c45', 94, 104, 116, 47)
-  for (let i = 0; i < 9; i++) {
-    for (const y of [109, 146]) {
-      r(light, 102 + i * 12, y - 2, 2, 5)
-      r(light, 100 + i * 12, y, 6, 1)
+  rug()
+}
+
+// ---- The meeting table ----
+
+// [left, right) of an octagon `w` wide and `h` tall whose corners are cut by `cx` and `cy`, at row y.
+function octagon(y, w, h, cx, cy) {
+  if (y < 0 || y >= h) return null
+  const d = y < cy ? cy - y : y >= h - cy ? y - (h - cy) + 1 : 0
+  const inset = Math.ceil(d * cx / cy)
+  return [inset, w - inset]
+}
+const shifted = (span, dx) => span && [span[0] + dx, span[1] + dx]
+// What is left of the spans once `cut` is taken out.
+function without(spans, cut) {
+  if (!cut) return spans
+  return spans.flatMap(([a, b]) => [[a, Math.min(b, cut[0])], [Math.max(a, cut[1]), b]]).filter(([a, b]) => b > a)
+}
+
+// The procedural table, rows `from` to `to` of its 144 by 72 footprint: an octagonal ring seen
+// from the front and above, ten pixels tall, open at the gate.
+const rim = row => octagon(row, 144, 62, 42, 18)
+function meetingTable(from, to) {
+  const { x, y, gate } = layout.table
+  const p = brush(ctx, x, y)
+  const gap = [gate.x - x, gate.x - x + gate.w]
+  for (let row = from; row < to; row++) {
+    const open = row >= gate.y - y ? gap : null
+    const top = rim(row), apron = rim(row - 10)
+    const hole = shifted(octagon(row - 19, 64, 27, 12, 6), 40)
+    const well = shifted(octagon(row - 18, 66, 29, 13, 7), 39)      // the hole and its edge
+    const floor = shifted(octagon(row - 29, 64, 27, 12, 6), 40)     // the hole, where the floor shows
+    const draw = (spans, color) => { for (const [a, b] of without(spans, open)) p(color, a, row, b - a, 1) }
+    if (apron) {
+      draw(without([apron], top), rim(row - 9) ? wood : ink)
+      for (const edge of [apron[0], apron[1] - 1]) draw(without([[edge, edge + 1]], top), ink)
     }
+    if (top) {
+      draw(without([top], hole), ink)
+      const inner = shifted(octagon(row - 1, 142, 60, 41, 17), 1)
+      if (inner) {
+        // Planks, a lighter band inside the far edge and a worn one inside the near edge.
+        const edge = !octagon(row - 2, 140, 58, 41, 17) ? light : !octagon(row, 142, 60, 41, 17) ? '#c98a52' : null
+        draw(without([inner], well), edge ?? (row % 9 === 4 ? '#d99a5c' : '#e7ae70'))
+      }
+    }
+    // Inside the hole: the far rim's inner wall, then the floor.
+    if (hole) draw(without([hole], floor), '#7d4129')
+    // The cut ends of the rim at the gateway.
+    if (open) for (const edge of [gap[0] - 1, gap[1]]) p(ink, edge, row, 1, 1)
   }
+}
+
+// The flap that closes the gateway: its top, then its front.
+function gateFlap(open) {
+  const { gate } = layout.table
+  const p = brush(ctx, gate.x, gate.y)
+  if (open) {
+    // Swung back into the hole on its hinges, seen edge on; the near rim hides its foot.
+    p(ink, -3, -14, 4, 15)
+    p('#f0bd82', -2, -13, 2, 14)
+    p(gold, -2, -6, 2, 2)
+    return
+  }
+  if (tile('meeting_gate', gate.x, gate.y)) return
+  p(ink, 0, 0, 24, 26)
+  p('#f0bd82', 1, 1, 22, 15)
+  p(light, 1, 1, 22, 1)
+  p('#c98a52', 1, 14, 22, 1)
+  p(wood, 1, 16, 22, 9)
+  p('#a65e3f', 3, 18, 18, 5)
+  for (const b of [3, 10]) p(gold, 1, b, 2, 3)
+  p(gold, 19, 19, 2, 2)
 }
 
 function plant(x, y) {
@@ -240,11 +338,10 @@ function chair(x, y) {
   p('#85a778', 2, 2, 12, 2)
 }
 
-function desk(id, x, y, lit) {
-  const wide = id === 'kasey'
-  const w = wide ? 42 : 28
+function desk(id, x, y) {
+  const w = 28
   const p = brush(ctx, x, y)
-  if (!tile(wide ? 'table' : 'desk', x - w - 2, y - 8)) {
+  if (!tile('desk', x - w - 2, y - 8)) {
     p('#63303955', -w - 2, 4, 2 * w + 4, 12)
     for (const a of [-w + 2, w - 7]) {
       p(ink, a, 4, 5, 11)
@@ -252,7 +349,7 @@ function desk(id, x, y, lit) {
     }
     p(ink, -w, -8, 2 * w, 16)
     p(wood, 1 - w, -7, 2 * w - 2, 14)
-    p(wide ? '#e7ae70' : '#c77d4c', 1 - w, -7, 2 * w - 2, 10)
+    p('#c77d4c', 1 - w, -7, 2 * w - 2, 10)
     p(light, 1 - w, 3, 2 * w - 2, 1)
     p('#a65e3f', 1 - w, -3, 2 * w - 2, 1)
   }
@@ -270,12 +367,6 @@ function desk(id, x, y, lit) {
     if (tile(name, x + dx, y + dy)) return
   }
   switch (id) {
-    case 'kasey':
-      p('#ffedd0', 12, -6, 19, 8)
-      p('#c3946e', 21, -6, 1, 8)
-      for (const b of [-4, -2, 0]) p(wood, 14, b, 5, 1)
-      lamp(x - 31, y, false, lit)
-      break
     case 'builder':
     case 'codex':
       p(dark, 15, -6, 4, 6)
@@ -545,28 +636,30 @@ const glyphs = new Map(Object.entries({
   '%':'51245', '&':'25256', '@':'75745', '~':'03600', '$':'36736', '…':'00005'
 }))
 const letters = text => Array.from(String(text).toUpperCase())
-const textWidth = text => Math.max(0, letters(text).length * 4 - 1)
-function write(text, x, y, color) {
+// `size` is the side of one dot in logical pixels: 1, or 0.5 for one pixel of the 2x backing store.
+function write(text, x, y, color, size = 1) {
   letters(text).forEach((letter, i) => {
     const rows = glyphs.get(letter) ?? glyphs.get('?')
     for (let j = 0; j < 5; j++) {
       for (let k = 0; k < 3; k++) {
-        if (rows[j] & (4 >> k)) r(color, x + i * 4 + k, y + j)
+        if (rows[j] & (4 >> k)) r(color, x + (i * 4 + k) * size, y + j * size, size, size)
       }
     }
   })
 }
+// A name plate centred on `x`, kept whole inside the room.
 function label(text, x, y, chosen) {
-  const left = Math.max(2, Math.min(317 - textWidth(text), x - letters(text).length * 2))
-  r('#432932ed', left - 2, y - 2, textWidth(text) + 4, 9)
-  write(text, left, y, chosen ? gold : paper)
+  const left = Math.max(2, Math.min(W - 3 - textWidth(text), x - letters(text).length * 2))
+  const top = Math.max(2, Math.min(H - 8, y))
+  r('#432932ed', left - 2, top - 2, textWidth(text) + 4, 9)
+  write(text, left, top, chosen ? gold : paper)
 }
 
 // One line of speech over a head. `cx` is the speaker's middle, `bottom` the tail's root.
 function bubble(line, cx, bottom) {
   const edge = line.dim ? '#7d7377' : ink, fill = line.dim ? '#b9b3a8' : paper
   const w = textWidth(line.text) + 6
-  const x = Math.max(1, Math.min(319 - w, Math.round(cx - w / 2)))
+  const x = Math.max(1, Math.min(W - 1 - w, Math.round(cx - w / 2)))
   const y = bottom - 9
   r(edge, x + 1, y, w - 2, 9)
   r(edge, x, y + 1, w, 7)
@@ -577,13 +670,13 @@ function bubble(line, cx, bottom) {
   write(line.text, x + 3, y + 2, line.dim ? '#6a5f63' : ink)
 }
 
-// Kasey's list of projects, to the right of her head.
+// Kasey's list of projects, to the right of his head: it lies over the empty table top there.
 const dots = { busy: '#4f9d5d', idle: '#b9a98f', alert: '#e8473a' }
 function projects(list, x, y) {
   const rows = list.lines.map(line => line.text).concat(list.more ? ['+' + list.more] : [])
   const w = Math.max(...rows.map(textWidth)) + 11
   const h = rows.length * 7 + 3
-  const left = Math.min(x, 319 - w)
+  const left = Math.min(x, W - 1 - w)
   r(ink, left + 1, y, w - 2, h)
   r(ink, left, y + 1, w, h - 2)
   r(paper, left + 1, y + 1, w - 2, h - 2)
@@ -597,29 +690,41 @@ function projects(list, x, y) {
   })
 }
 
-// Today's counts in chalk: one letter per desk, X for Codex and V for visitors.
-const chalk = [
-  ['builder', 'B', '#8fbdf0'], ['writer', 'W', '#f09aae'], ['researcher', 'R', '#f4c95d'],
-  ['deep-researcher', 'D', '#79d6cd'], ['artist', 'A', '#f7b3c5'], ['composer', 'C', '#cfd078'],
-  ['codex', 'X', '#b5d8de'], ['visitor', 'V', '#d4d4d4']
-]
-const whole = (value, most) => Number.isFinite(value) ? Math.max(0, Math.min(most, Math.floor(value))) : 0
+// Today's counts in chalk. The lettering is laid out by `boardLayout` to stay on the slate of
+// whichever board is on the wall: the art's footprint decides which slate that is.
+const chalk = {
+  builder: '#8fbdf0', writer: '#f09aae', researcher: '#f4c95d', 'deep-researcher': '#79d6cd',
+  artist: '#f7b3c5', composer: '#cfd078', codex: '#b5d8de', visitor: '#d4d4d4', total: paper
+}
+const chalkInk = { heading: paper, total: gold, count: paper, none: '#7f9a96' }
+function boardPlace() {
+  const size = tileSize('chalkboard') ?? [88, 34]
+  const key = size.join('x')
+  // A smaller board hangs in the middle of the space kept for the full one.
+  const x = layout.wall.chalkboard.x + Math.floor((88 - size[0]) / 2)
+  const y = layout.wall.chalkboard.y + Math.floor((34 - size[1]) / 2)
+  return { x, y, w: size[0], h: size[1], slate: Object.hasOwn(boardSlates, key) ? boardSlates[key] : null }
+}
 function chalkboard() {
-  const board = snapshot.board && typeof snapshot.board === 'object' ? snapshot.board : {}
-  const counts = new Map()
-  for (const row of Array.isArray(board.rows) ? board.rows : []) {
-    if (row && typeof row.actor === 'string') counts.set(row.actor, whole(row.count, 99))
+  const { x, y, slate } = boardPlace()
+  if (!tile('chalkboard', x, y)) {
+    const p = brush(ctx, x, y)
+    p(ink, 0, 0, 88, 34)
+    p(wood, 1, 1, 86, 32)
+    p(honey, 1, 1, 86, 1)
+    p(dark, 3, 3, 82, 24)
+    // The chalk tray, with a stick of chalk and a duster
+    p(ink, 1, 28, 86, 1)
+    p(honey, 2, 29, 84, 2)
+    p(paper, 60, 28, 5, 1)
+    p('#7f9a96', 70, 27, 8, 2)
   }
-  const total = String(whole(board.total, 999))
-  write('Today', 73, 11, paper)
-  write(total, 118 - textWidth(total), 11, gold)
-  r('#fff1cb40', 73, 17, 45, 1)
-  chalk.forEach(([key, letter, color], i) => {
-    const x = 73 + i % 3 * 16, y = 19 + Math.floor(i / 3) * 6
-    const count = counts.get(key) ?? 0
-    write(letter, x, y, color)
-    write(count ? String(count) : '-', x + 5, y, count ? paper : '#7f9a96')
-  })
+  if (!slate) return
+  const { scale, items, rule } = boardLayout({ x: x + slate.x, y: y + slate.y, w: slate.w, h: slate.h }, snapshot.board)
+  if (rule) r('#fff1cb40', rule.x, rule.y, rule.w, scale)
+  for (const item of items) {
+    write(item.text, item.x, item.y, item.kind === 'letter' ? chalk[item.key] : chalkInk[item.kind], scale)
+  }
 }
 
 // Preserve the original 8×12 sampling before doubling a scale-1 helper.
@@ -647,9 +752,9 @@ function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
       const w = sw / assets.scale, h = sh / assets.scale
       target.imageSmoothingEnabled = false
       if (id === 'floor' || id === 'wall') {
-        const bottom = id === 'wall' ? 48 : 208
+        const bottom = id === 'wall' ? 48 : H
         for (let top = y; top < bottom; top += h) {
-          for (let left = x; left < 320; left += w) {
+          for (let left = x; left < W; left += w) {
             target.drawImage(image, sx, sy, sw, sh, left, top, w, h)
           }
         }
@@ -667,22 +772,33 @@ function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
   }
   if (kind === 'helper') helper(id, x, y, frame)
   if (kind === 'cat') cat(x, y, frame)
-  if (kind === 'desk') desk(id, x, y, pose === 'lit')
+  if (kind === 'desk') desk(id, x, y)
   if (kind === 'paper') sheet(x, y)
   if (kind === 'puff') puff(x, y, frame)
   if (kind === 'alert') alertMark(x, y)
 }
 
-function optionalDecor() {
+// Optional art, back to front: [{ z, draw }]. Each piece appears only when its tile is there.
+function decorThings() {
+  const list = []
   for (const [name, { x, y }] of Object.entries(layout.optional)) {
-    if (!assets?.tiles.frames[name] || !tile(name, x, y)) continue
-    if (name === 'bonsai' || name === 'tea_set') {
-      // Adjacent stands form one table when both items are present.
-      r(ink, x, 116, 16, 3)
-      r(honey, x, 116, 16, 1)
-      for (const dx of [1, 13]) r(wood, x + dx, 119, 2, 7)
-    }
+    const size = assets?.tiles.frames[name] && tileSize(name)
+    if (!size) continue
+    list.push({ z: y + size[1], draw: () => {
+      tile(name, x, y)
+      if (name === 'bonsai' || name === 'tea_set') {
+        // Adjacent stands form one table when both items are present.
+        const top = y + size[1]
+        r(ink, x, top, 16, 3)
+        r(honey, x, top, 16, 1)
+        for (const dx of [1, 13]) r(wood, x + dx, top + 3, 2, 7)
+      }
+    } })
   }
+  return list
+}
+function optionalDecor() {
+  for (const thing of decorThings()) thing.draw()
 }
 
 function render() {
@@ -691,21 +807,35 @@ function render() {
   const twilight = h === 7 || h === 18
   const still = motion.matches
   const chosen = panel?.selected
+  const table = layout.table
   room(night, twilight)
-  optionalDecor()
-  for (const [x, y] of [[9, 57], [202, 59], [306, 105], [24, 137], [232, 155]]) plant(x, y)
-  const lamps = [[76, 121], [290, 144], [121, 120]]
-  for (const [x, y] of lamps.slice(0, 2)) lamp(x, y, false, night || twilight)
-  drawSprite('cat', 'cat', 'idle', Number(!still && scene.t % 6300 > 6100), 'left', 253, 126)
 
-  hits = [{ x: 69, y: 7, w: 53, h: 32, key: 'board' }]
-  const things = []        // desks and people, drawn back to front
-  const names = []         // [text, x, y, key]
-  const overlay = []       // bubbles, badges and marks, drawn over the evening light
-  const person = (id, actor, left, top) => {
+  const board = boardPlace()
+  hits = [{ x: board.x, y: board.y, w: board.w, h: board.h, key: 'board' }]
+  const things = decorThings()   // furniture, decor and people, drawn back to front
+  const names = []               // [text, x, y, key]
+  const overlay = []             // bubbles, badges and marks, drawn over the evening light
+  for (const [x, y] of layout.plants) things.push({ z: y, draw: () => plant(x, y) })
+  for (const [x, y] of layout.lamps) things.push({ z: y, draw: () => lamp(x, y, false, night || twilight) })
+  things.push({ z: layout.cat.y + 11, draw: () =>
+    drawSprite('cat', 'cat', 'idle', Number(!still && scene.t % 6300 > 6100), 'left', layout.cat.x, layout.cat.y) })
+
+  // The far half of the table goes behind Kasey; the near rim and the closed flap in front of him.
+  things.push({ z: table.y + 26, draw: () =>
+    tileRows('meeting_table', table.x, table.y, 0, table.split) || meetingTable(0, table.split) })
+  things.push({ z: table.y + 61, draw: () =>
+    tileRows('meeting_table', table.x, table.y, table.split, table.h) || meetingTable(table.split, table.h) })
+  if (!scene.gateOpen) things.push({ z: table.y + 62, draw: () => gateFlap(false) })
+  else if (!tileSize('meeting_table')) things.push({ z: table.y + 26, draw: () => gateFlap(true) })
+
+  // `left`, `top` is the floor tile's corner under the feet. `carrying` adds a paper in hand.
+  const person = (id, actor, left, top, carrying) => {
     const { pose, frame, dir } = actor
-    const { x, y, z } = characterPosition(left, top, pose)
-    things.push({ z, draw: () => drawSprite('character', id, pose, frame, dir, x, y) })
+    const { x, y, z } = characterPosition(Math.round(left), Math.round(top), pose)
+    things.push({ z, draw: () => {
+      drawSprite('character', id, pose, frame, dir, x, y)
+      if (carrying && dir !== 'up') drawSprite('paper', id, 'idle', 0, 'down', x + (dir === 'left' ? 1 : 10), y + 12)
+    } })
     hits.push({ x, y, w: 16, h: 24, key: id })
     return { x, y, z }
   }
@@ -714,21 +844,32 @@ function render() {
   }
   for (const [id, station] of Object.entries(layout.stations)) {
     const x = station.desk[0] * TILE + 8, y = station.desk[1] * TILE + 8
+    hits.push({ x: x - 30, y: y - 8, w: 60, h: 24, key: id })
     things.push({ z: y + 16, draw: () => {
-      drawSprite('desk', id, night || twilight ? 'lit' : 'idle', 0, 'down', x, y)
+      drawSprite('desk', id, 'idle', 0, 'down', x, y)
       if (scene.actors[id]?.paper) drawSprite('paper', id, 'idle', 0, 'down', x - 14, y - 7)
     } })
   }
   roster.forEach((member, i) => {
     if (member.id === 'kasey') return
     const [c, row] = layout.stations[member.id].seat
-    const a = scene.actors[member.id] ??
-      { pose: 'idle', frame: still ? 0 : frameAt(assets, member.id, 'idle', 'down', scene.t + i * 370), dir: 'down' }
-    const { x, y, z } = person(member.id, a, c * TILE, row * TILE)
-    names.push([a.label || member.label, x + 8, z + 2, member.id])
+    const side = table.sides[member.id]
+    // Before the first snapshot names them, everyone is at the table.
+    const a = scene.actors[member.id] ?? {
+      x: side.tile[0] * TILE + side.nudge[0], y: side.tile[1] * TILE + side.nudge[1], dir: side.dir, where: 'table',
+      pose: side.dir === 'down' ? 'idle' : 'walk',
+      frame: side.dir !== 'down' ? standFrame(assets, member.id, side.dir)
+        : still ? 0 : frameAt(assets, member.id, 'idle', 'down', scene.t + i * 370)
+    }
+    const { x, y, z } = person(member.id, a, a.x, a.y, a.carrying)
+    // The name plate belongs to the desk. Away from it only the selected one carries a name.
+    const atDesk = a.where === 'desk'
+    names.push([atDesk && a.label || member.label, c * TILE + 8, row * TILE + 13, member.id])
+    const tagged = !atDesk && member.id === chosen
+    if (tagged) names.push([member.label, x + 8, y - 9, member.id])
     if (a.helper) {
-      const side = c < 10 ? x - 9 : x + 17
-      things.push({ z: z + 1, draw: () => drawSprite('helper', member.id, 'sit', a.helperFrame, 'down', side, y + 12) })
+      const beside = c < layout.cols / 2 ? x - 9 : x + 17
+      things.push({ z: z + 1, draw: () => drawSprite('helper', member.id, 'sit', a.helperFrame, 'down', beside, y + 12) })
     }
     if (a.puff != null) overlay.push(() => drawSprite('puff', member.id, 'idle', Math.floor(a.puff * 4), 'down', x + 2, y - 8))
     if (a.bubble) overlay.push(() => bubble(a.bubble, x + 8, y - 3))
@@ -737,21 +878,23 @@ function render() {
       r(gold, x + 12, y + 1, textWidth(a.badge) + 2, 7)
       write(a.badge, x + 13, y + 2, ink)
     })
-    if (a.alert) overlay.push(() => drawSprite('alert', member.id, 'idle', 0, 'down', x + 5, y - (a.bubble ? 23 : 12) + scene.bob))
+    if (a.alert) overlay.push(() => drawSprite('alert', member.id, 'idle', 0, 'down', x + 5, y - (a.bubble || tagged ? 23 : 12) + scene.bob))
   })
 
   const kasey = scene.kasey
-  const { x: kx, y: ky, z: kz } = person('kasey', kasey, Math.round(kasey.x), Math.round(kasey.y))
-  // Her name stays at her seat, so it does not cover the desk she is visiting.
-  if (!kasey.job) names.push([roster.find(member => member.id === 'kasey')?.label ?? 'Kasey', kx + 8, kz + 2, 'kasey'])
+  const { x: kx, y: ky } = person('kasey', kasey, kasey.x + kasey.lean[0], kasey.y + kasey.lean[1])
+  // His name plate is on the gate's flap: it is out of sight with the flap while he is away.
+  const title = roster.find(member => member.id === 'kasey')?.label ?? 'Kasey'
+  if (!scene.gateOpen) names.push([title, table.gate.x + table.gate.w / 2, table.gate.y + 18, 'kasey'])
   if (kasey.bubble) overlay.push(() => projects(kasey.bubble, kx + 19, ky - 13))
   if (kasey.alert) overlay.push(() => drawSprite('alert', 'kasey', 'idle', 0, 'down', kx + 5, ky - 12 + scene.bob))
 
   let spoken = false, seated = false
+  const [hc, hr] = layout.stations.visitor.seat
   for (const visitor of scene.visitors) {
-    const { x, y, z } = person('visitor', visitor, Math.round(visitor.x), Math.round(visitor.y))
+    const { x, y, z } = person('visitor', visitor, visitor.x, visitor.y)
     names.push([truncate(visitor.label || 'Visitor', 7), x + 8, z + 2, 'visitor'])
-    seated = seated || visitor.slot === 0
+    seated = seated || (visitor.slot === 0 && visitor.mode === 'stay')
     if (visitor.puff != null) overlay.push(() => drawSprite('puff', 'visitor', 'idle', Math.floor(visitor.puff * 4), 'down', x + 2, y - 8))
     // Standing visitors are close together, so only the first one gets its bubble drawn.
     const speaks = visitor.bubble && visitor.mode === 'stay' && !spoken
@@ -761,15 +904,15 @@ function render() {
     }
     if (visitor.alert) overlay.push(() => drawSprite('alert', 'visitor', 'idle', 0, 'down', x + 5, y - (speaks ? 23 : 12) + scene.bob))
   }
-  if (!seated) names.unshift(['Hot Desk', 264, 93, 'visitor'])
-  if (scene.extraVisitors) names.push(['+' + scene.extraVisitors, 304, 109, 'visitor'])
+  if (!seated) names.unshift(['Hot Desk', hc * TILE + 8, hr * TILE + 13, 'visitor'])
+  if (scene.extraVisitors) names.push(['+' + scene.extraVisitors, hc * TILE + 8, hr * TILE + 23, 'visitor'])
 
   things.sort((a, b) => a.z - b.z)
   for (const thing of things) thing.draw()
   for (const [text, x, y, key] of names) label(text, x, y, key === chosen)
   if (night || twilight) {
-    r(night ? '#1e205c55' : '#ff70352b', 0, 0, 320, 208)
-    for (const [x, y] of lamps) lamp(x, y, true)
+    r(night ? '#1e205c55' : '#ff70352b', 0, 0, W, H)
+    for (const [x, y] of layout.lamps) lamp(x, y, true)
   }
   for (const flying of scene.papers) {
     drawSprite('paper', 'kasey', 'idle', 0, 'down', Math.round(flying.x), Math.round(flying.y))
@@ -847,7 +990,7 @@ async function loadHistory(key) {
 }
 
 function hitAt(event) {
-  const x = event.offsetX * 320 / canvas.clientWidth, y = event.offsetY * 208 / canvas.clientHeight
+  const x = event.offsetX * W / canvas.clientWidth, y = event.offsetY * H / canvas.clientHeight
   for (let i = hits.length - 1; i >= 0; i--) {
     const hit = hits[i]
     if (x >= hit.x && x < hit.x + hit.w && y >= hit.y && y < hit.y + hit.h) return hit
@@ -868,7 +1011,7 @@ try {
   const list = response.ok ? await response.json() : []
   roster = (Array.isArray(list) ? list : []).filter(member =>
     member && typeof member.id === 'string' && typeof member.label === 'string' &&
-    Object.hasOwn(layout.stations, member.id) && member.id !== 'visitor')
+    (member.id === 'kasey' || isCrew(member.id)))
 } catch (error) {
   console.warn('Roster:', error)
 }
