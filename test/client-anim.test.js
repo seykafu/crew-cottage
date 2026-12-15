@@ -370,3 +370,61 @@ test('only sitting raises the sprite and leaves its floor depth unchanged', () =
     assert.deepEqual(anim.characterPosition(32, 80, pose), { x: 32, y: pose === 'sit' ? 65 : 67, z: 91 })
   }
 })
+
+test('per-character and directional frame counts wrap throughout a walk', () => {
+  const assets = { characters: {
+    kasey: { animations: { walk_left: Array(6), walk_up: Array(1) } },
+    writer: { animations: { sit: Array(4) } },
+    visitor: { animations: { sit: Array(3) } }
+  } }
+  const snap = { actors: [{ key: 'writer', status: 'working' }], visitors: [{ slot: 0, runId: 'v' }] }
+  const effects = [{ t: 'handoff', from: 'kasey', to: 'builder', runId: 'r' }]
+  let scene = advance(null, snap, effects, 0, false, assets)
+  const seen = new Set()
+  while (scene.kasey.path && scene.t < 3000) {
+    const { frame, dir } = scene.kasey
+    if (dir === 'left') {
+      assert.equal(frame, Math.floor(scene.t / 110) % 6)
+      seen.add(frame)
+    } else assert.equal(frame, 0)
+    assert.equal(scene.actors.writer.frame, Math.floor(scene.t / 170) % 4)
+    assert.equal(scene.visitors[0].frame, Math.floor(scene.t / 170) % 3)
+    scene = advance(scene, snap, [], 25, false, assets)
+  }
+  assert.equal(seen.size, 6)
+})
+
+test('optional floor decor leaves all seats, handoff points and visitor slots reachable', () => {
+  const assets = { tiles: { frames: layout.optional } }
+  for (const { base = [] } of Object.values(layout.optional)) {
+    for (const tile of base) {
+      assert.equal(anim.isBlocked(...tile), false)
+      assert.equal(anim.isBlocked(...tile, assets), true)
+    }
+  }
+  function check(from, to) {
+    const path = anim.findPath(from, to, assets)
+    assert.deepEqual(path[0], from)
+    assert.deepEqual(path.at(-1), to)
+    for (let i = 1; i < path.length; i++) {
+      const [x, y] = path[i], [a, b] = path[i - 1]
+      assert.equal(Math.abs(a - x) + Math.abs(b - y), 1)
+      if (i < path.length - 1) assert.equal(anim.isBlocked(x, y, assets), false)
+    }
+  }
+  for (const [id, station] of Object.entries(layout.stations)) {
+    check(layout.door, station.seat)
+    check(layout.stations.kasey.seat, anim.standTile(id))
+  }
+  for (const slot of layout.hotdesk) check(layout.door, slot)
+})
+
+test('scale 2 exposes the occupied chair beside and below the sit cell', () => {
+  const scene = anim.initialScene()
+  scene.actors.builder = { pose: 'sit' }
+  const chair = anim.chairPositions(scene, 2)[0]
+  const person = anim.characterPosition(32, 80, 'sit')
+  assert.ok(chair.x < person.x && chair.y + 16 > person.y + 24)
+  assert.ok(chair.z < person.z)
+  assert.deepEqual(anim.chairPositions(scene, 2)[1], anim.chairPositions(scene)[1])
+})

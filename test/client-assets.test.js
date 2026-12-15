@@ -77,3 +77,59 @@ test('loader handles 404 and publishes only successful images once per path', as
   pending[1].image.onload()
   assert.deepEqual(ready, ['characters/artist.png'])
 })
+
+test('scale defaults to one and must match the source tile size', () => {
+  assert.equal(validate(base).scale, 1)
+  assert.deepEqual(validate({ ...base, scale: 1 }).errors, [])
+  for (const scale of [null, 0, '1', 2, 3]) {
+    assert.ok(validate({ ...base, scale }).errors.length)
+  }
+})
+
+test('renderer repeats logical tiles and draws only available decor and stands', () => {
+  const fs = require('node:fs')
+  const vm = require('node:vm')
+  const source = fs.readFileSync(require.resolve('../public/game'), 'utf8')
+  const calls = [], fills = []
+  const ctx = {
+    scale(x, y) { assert.deepEqual([x, y], [2, 2]) },
+    fillRect(...args) { fills.push(args) },
+    drawImage(image, ...args) { calls.push(args) }
+  }
+  const canvas = { getContext: () => ctx, style: {} }
+  const env = vm.createContext({
+    CrewAnim: require('../public/anim'), CrewAssets: require('../public/assets'),
+    document: { querySelector: () => canvas }, matchMedia: () => ({ matches: false }),
+    URLSearchParams, location: { search: '?procedural=1&hour=12' }, innerWidth: 800,
+    performance, addEventListener() {}
+  })
+  // Run the drawing code without starting the event stream or timers.
+  vm.runInContext(source.slice(source.indexOf('const { layout'), source.indexOf('function play('))
+    .replace('export { layout }', ''), env)
+  vm.runInContext('optionalDecor()', env)
+  assert.deepEqual(fills, [])
+  assert.deepEqual(calls, [])
+  const sizes = { lantern: [12, 18], scroll: [14, 30], shoji: [32, 40], bonsai: [16, 16],
+    tea_set: [16, 10], coat_rack: [14, 34], umbrella_stand: [10, 16] }
+  for (const scale of [1, 2]) {
+    const frames = { floor: [0, 0, 16 * scale, 16 * scale], wall: [0, 0, 16 * scale, 48 * scale] }
+    for (const [name, [w, h]] of Object.entries(sizes)) {
+      calls.length = fills.length = 0
+      env.manifest = validate({ ...base, scale, tile: 16 * scale, tiles: { image: 't.png',
+        frames: { ...frames, [name]: [0, 0, w * scale, h * scale] } } })
+      assert.deepEqual(env.manifest.errors, [])
+      vm.runInContext("assets = manifest; images.clear(); optionalDecor()", env)
+      assert.equal(fills.length, 0)
+      vm.runInContext("images.set('t.png', {naturalWidth: 128, naturalHeight: 128}); optionalDecor()", env)
+      const { x, y } = env.CrewAnim.layout.optional[name]
+      assert.deepEqual(calls, [[0, 0, w * scale, h * scale, x, y, w, h]])
+      assert.equal(fills.length > 0, name === 'bonsai' || name === 'tea_set')
+    }
+    calls.length = 0
+    vm.runInContext("tile('wall', 0, 0); tile('floor', 0, 48)", env)
+    assert.equal(calls.length, 220)
+    assert.deepEqual(calls[19], [0, 0, 16 * scale, 48 * scale, 304, 0, 16, 48])
+    assert.deepEqual(calls.at(-1), [0, 0, 16 * scale, 16 * scale, 304, 192, 16, 16])
+    assert.equal(ctx.imageSmoothingEnabled, false)
+  }
+})

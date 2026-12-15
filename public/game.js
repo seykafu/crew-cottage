@@ -1,11 +1,12 @@
 import { createPanel } from './panel.js'
 
 // The animation model and the demo script are classic scripts loaded before this module.
-const { layout, characterPosition, chairPositions, advance, effectsCursor, truncate, TILE } = globalThis.CrewAnim
+const { layout, characterPosition, chairPositions, frameAt, advance, effectsCursor, truncate, TILE } = globalThis.CrewAnim
 export { layout }
 
 const canvas = document.querySelector('main > canvas')
 const ctx = canvas.getContext('2d')
+ctx.scale(2, 2)
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const clock = new Intl.DateTimeFormat('en-CA', {
   hour: '2-digit', hourCycle: 'h23', timeZone: 'America/Toronto'
@@ -621,22 +622,39 @@ function chalkboard() {
   })
 }
 
+// Preserve the original 8×12 sampling before doubling a scale-1 helper.
+const miniatures = new WeakMap()
+function miniature(image, rect) {
+  if (!miniatures.has(rect)) {
+    const icon = document.createElement('canvas')
+    icon.width = 8
+    icon.height = 12
+    const c = icon.getContext('2d')
+    c.imageSmoothingEnabled = false
+    c.drawImage(image, ...rect, 0, 0, 8, 12)
+    miniatures.set(rect, icon)
+  }
+  return miniatures.get(rect)
+}
+
 // Only fully loaded, in-bounds frames replace their procedural counterpart.
 function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
   if (kind === 'tile' || kind === 'character' || kind === 'helper') {
     const sprite = CrewAssets.lookup(assets, images, kind, id, pose, frame, direction)
     if (sprite) {
       const { image, rect } = sprite
-      const [sx, sy, w, h] = rect
+      const [sx, sy, sw, sh] = rect
+      const w = sw / assets.scale, h = sh / assets.scale
       target.imageSmoothingEnabled = false
       if (id === 'floor' || id === 'wall') {
         const bottom = id === 'wall' ? 48 : 208
         for (let top = y; top < bottom; top += h) {
           for (let left = x; left < 320; left += w) {
-            const width = Math.min(w, 320 - left), height = Math.min(h, bottom - top)
-            target.drawImage(image, sx, sy, width, height, left, top, width, height)
+            target.drawImage(image, sx, sy, sw, sh, left, top, w, h)
           }
         }
+      } else if (kind === 'helper' && assets.scale === 1) {
+        target.drawImage(miniature(image, rect), x, y)
       } else if (kind === 'helper') target.drawImage(image, ...rect, x, y, 8, 12)
       else target.drawImage(image, ...rect, x, y, w, h)
       return true
@@ -655,6 +673,18 @@ function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
   if (kind === 'alert') alertMark(x, y)
 }
 
+function optionalDecor() {
+  for (const [name, { x, y }] of Object.entries(layout.optional)) {
+    if (!assets?.tiles.frames[name] || !tile(name, x, y)) continue
+    if (name === 'bonsai' || name === 'tea_set') {
+      // Adjacent stands form one table when both items are present.
+      r(ink, x, 116, 16, 3)
+      r(honey, x, 116, 16, 1)
+      for (const dx of [1, 13]) r(wood, x + dx, 119, 2, 7)
+    }
+  }
+}
+
 function render() {
   const h = hour()
   const night = h >= 19 || h < 7
@@ -662,6 +692,7 @@ function render() {
   const still = motion.matches
   const chosen = panel?.selected
   room(night, twilight)
+  optionalDecor()
   for (const [x, y] of [[9, 57], [202, 59], [306, 105], [24, 137], [232, 155]]) plant(x, y)
   const lamps = [[76, 121], [290, 144], [121, 120]]
   for (const [x, y] of lamps.slice(0, 2)) lamp(x, y, false, night || twilight)
@@ -678,7 +709,7 @@ function render() {
     hits.push({ x, y, w: 16, h: 24, key: id })
     return { x, y, z }
   }
-  for (const { x, y, z } of chairPositions(scene)) {
+  for (const { x, y, z } of chairPositions(scene, assets?.scale)) {
     things.push({ z, draw: () => chair(x, y) })
   }
   for (const [id, station] of Object.entries(layout.stations)) {
@@ -692,12 +723,12 @@ function render() {
     if (member.id === 'kasey') return
     const [c, row] = layout.stations[member.id].seat
     const a = scene.actors[member.id] ??
-      { pose: 'idle', frame: still ? 0 : Math.floor((scene.t + i * 370) / 950) % 2, dir: 'down' }
+      { pose: 'idle', frame: still ? 0 : frameAt(assets, member.id, 'idle', 'down', scene.t + i * 370), dir: 'down' }
     const { x, y, z } = person(member.id, a, c * TILE, row * TILE)
     names.push([a.label || member.label, x + 8, z + 2, member.id])
     if (a.helper) {
       const side = c < 10 ? x - 9 : x + 17
-      things.push({ z: z + 1, draw: () => drawSprite('helper', member.id, 'sit', a.frame, 'down', side, y + 12) })
+      things.push({ z: z + 1, draw: () => drawSprite('helper', member.id, 'sit', a.helperFrame, 'down', side, y + 12) })
     }
     if (a.puff != null) overlay.push(() => drawSprite('puff', member.id, 'idle', Math.floor(a.puff * 4), 'down', x + 2, y - 8))
     if (a.bubble) overlay.push(() => bubble(a.bubble, x + 8, y - 3))
@@ -766,7 +797,7 @@ function tick() {
   queued = []
   do {
     const dt = Math.min(left, 100)
-    scene = advance(scene, snapshot, effects, dt, motion.matches)
+    scene = advance(scene, snapshot, effects, dt, motion.matches, assets)
     play(scene.sounds)
     effects = []
     left -= dt

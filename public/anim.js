@@ -37,6 +37,16 @@
     // Slot 0 sits at the hot desk; 1 to 3 stand beside it.
     hotdesk: [[16, 5], [18, 5], [14, 5], [17, 7]],
     hotdeskStand: [15, 6],
+    // Optional art uses logical top-left pixels. Only the base occupies floor tiles.
+    optional: {
+      lantern: { x: 206, y: 3 },
+      scroll: { x: 0, y: 0 },
+      shoji: { x: 34, y: 104, base: [[2, 8], [3, 8], [4, 8]] },
+      bonsai: { x: 288, y: 100, base: [[18, 7]] },
+      tea_set: { x: 304, y: 106, base: [[19, 7]] },
+      coat_rack: { x: 267, y: 26, base: [[16, 3], [17, 3]] },
+      umbrella_stand: { x: 310, y: 44, base: [[19, 3]] }
+    },
     // Plants, lamps and the cat bed.
     decor: [[0, 3], [12, 3], [19, 5], [19, 6], [1, 8], [14, 9], [4, 7], [18, 8],
             [15, 7], [16, 7], [15, 8], [16, 8]]
@@ -89,14 +99,15 @@
     return { x, y: y - (pose === 'sit' ? 15 : 13), z: y + 11 }
   }
 
-  function chairPositions(scene) {
+  function chairPositions(scene, scale = 1) {
     return Object.entries(layout.stations).map(([id, station]) => {
       let seated = scene.actors[id]?.pose === 'sit'
       if (id === 'kasey') seated = scene.kasey.pose === 'sit'
       if (id === 'visitor') seated = scene.visitors.some(v => v.slot === 0 && v.pose === 'sit')
       const [c, row] = station.seat
       const y = row * TILE
-      // Pull the chair two pixels out from the desk, behind the sitter's shoulders.
+      // Offset the three-quarter back to the left and expose the legs below the sit cell.
+      if (seated && scale === 2) return { x: c * TILE - 2, y: y - 4, z: y + 9 }
       return { x: c * TILE, y: y - (seated ? 5 : 7), z: y + 9 }
     })
   }
@@ -109,12 +120,20 @@
   }
   for (const tile of layout.decor) blocked.add(tile.join())
 
+  const optionalBases = new Map()
+  for (const [name, item] of Object.entries(layout.optional)) {
+    for (const tile of item.base || []) optionalBases.set(tile.join(), name)
+  }
+
   const isDoor = (c, r) => c === layout.door[0] && r === layout.door[1]
   const onFloor = (c, r) => (c >= 0 && c < COLS && r >= FLOOR_TOP && r < ROWS) || isDoor(c, r)
-  const isBlocked = (c, r) => !onFloor(c, r) || blocked.has(c + ',' + r)
+  function isBlocked(c, r, assets) {
+    const key = c + ',' + r
+    return !onFloor(c, r) || blocked.has(key) || Boolean(assets?.tiles?.frames[optionalBases.get(key)])
+  }
 
   // Shortest 4-direction tile path. The two ends may be seats; everything between is free floor.
-  function findPath(from, to) {
+  function findPath(from, to, assets) {
     const goal = to.join()
     if (from.join() === goal) return [from.slice()]
     const parent = new Map([[from.join(), null]])
@@ -124,7 +143,7 @@
       for (const [dc, dr] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) {
         const next = [c + dc, r + dr], key = next.join()
         if (parent.has(key) || !onFloor(next[0], next[1])) continue
-        if (key !== goal && blocked.has(key)) continue
+        if (key !== goal && isBlocked(...next, assets)) continue
         parent.set(key, queue[head])
         if (key === goal) {
           const path = [next]
@@ -210,8 +229,8 @@
     ? walker.path[Math.min(walker.i, walker.path.length - 1)].slice()
     : [Math.round(walker.x / TILE), Math.round(walker.y / TILE)]
 
-  function startWalk(walker, to) {
-    walker.path = findPath(tileOf(walker), to)
+  function startWalk(walker, to, assets) {
+    walker.path = findPath(tileOf(walker), to, assets)
     walker.i = 0
     walker.p = 0
   }
@@ -277,7 +296,7 @@
              bubble: null, alert: false }
   }
 
-  function applyEffect(scene, effect, reduced) {
+  function applyEffect(scene, effect, reduced, assets) {
     if (!effect || typeof effect !== 'object') return
     const runId = str(effect.runId)
     switch (effect.t) {
@@ -305,7 +324,7 @@
         visitor.slot = effect.slot
         visitor.mode = 'enter'
         visitor.leaving = false
-        startWalk(visitor, layout.hotdesk[effect.slot])
+        startWalk(visitor, layout.hotdesk[effect.slot], assets)
         break
       }
       case 'leave': {
@@ -356,11 +375,11 @@
     }
   }
 
-  function beginJob(scene) {
+  function beginJob(scene, assets) {
     const kasey = scene.kasey
     kasey.job = kasey.queue.shift()
     kasey.job.phase = 'out'
-    startWalk(kasey, standTile(kasey.job.to))
+    startWalk(kasey, standTile(kasey.job.to), assets)
   }
 
   function give(scene) {
@@ -384,29 +403,36 @@
     sound(scene, 'handoff')
   }
 
-  function stepKasey(scene, dt) {
+  function stepKasey(scene, dt, assets) {
     const kasey = scene.kasey
-    if (!kasey.job && kasey.queue.length) beginJob(scene)
+    if (!kasey.job && kasey.queue.length) beginJob(scene, assets)
     if (kasey.job && kasey.job.phase === 'give' && scene.t >= kasey.job.until) {
       if (kasey.job.to !== 'visitor') release(scene, kasey.job)
-      if (kasey.queue.length) beginJob(scene)
+      if (kasey.queue.length) beginJob(scene, assets)
       else {
         kasey.job = { phase: 'back' }
-        startWalk(kasey, layout.stations.kasey.seat)
+        startWalk(kasey, layout.stations.kasey.seat, assets)
       }
     }
     if (!kasey.path) return
     const ended = walk(kasey, SPEED * dt / 1000, () => kasey.job.phase === 'back' && kasey.queue.length > 0)
     if (!ended) return
     if (kasey.job.phase === 'out') give(scene)
-    else if (kasey.queue.length) beginJob(scene)
+    else if (kasey.queue.length) beginJob(scene, assets)
     else {
       kasey.job = null
       kasey.dir = 'down'
     }
   }
 
-  function stepVisitors(scene, snapshot, dt, reduced) {
+  const frameMs = { walk: 110, celebrate: 150, idle: 950, sit: 170 }
+  function frameAt(assets, id, pose, dir, time, cadence = pose) {
+    const name = pose === 'walk' ? 'walk_' + dir : pose
+    const count = assets?.characters?.[id]?.animations?.[name]?.length || (pose === 'walk' ? 4 : 2)
+    return Math.floor(time / frameMs[cadence]) % count
+  }
+
+  function stepVisitors(scene, snapshot, dt, reduced, assets) {
     const listed = new Map()
     let extra = 0
     for (const v of arr(snapshot.visitors)) {
@@ -449,26 +475,17 @@
         visitor.mode = 'leave'
         visitor.bubble = null
         visitor.alert = false
-        startWalk(visitor, layout.door)
+        startWalk(visitor, layout.door, assets)
       } else if (visitor.mode === 'leave' && walk(visitor, distance)) gone.add(visitor)
       visitor.puff = visitor.puffUntil > scene.t ? 1 - (visitor.puffUntil - scene.t) / PUFF_MS : null
-      if (visitor.path) {
-        visitor.pose = 'walk'
-        visitor.frame = Math.floor(scene.t / 110) % 4
-      } else if (cheering) {
-        visitor.pose = 'celebrate'
-        visitor.frame = Math.floor(scene.t / 150) % 2
-        visitor.dir = 'down'
-      } else {
-        visitor.pose = visitor.slot === 0 ? 'sit' : 'idle'
-        visitor.frame = reduced ? 0 : Math.floor(scene.t / (visitor.slot === 0 ? 170 : 950)) % 2
-        visitor.dir = 'down'
-      }
+      visitor.pose = visitor.path ? 'walk' : cheering ? 'celebrate' : visitor.slot === 0 ? 'sit' : 'idle'
+      if (!visitor.path) visitor.dir = 'down'
+      visitor.frame = reduced ? 0 : frameAt(assets, 'visitor', visitor.pose, visitor.dir, scene.t)
     }
     scene.visitors = scene.visitors.filter(v => !gone.has(v)).sort((a, b) => a.slot - b.slot)
   }
 
-  function deriveActors(scene, snapshot, reduced) {
+  function deriveActors(scene, snapshot, reduced, assets) {
     const actors = {}
     arr(snapshot.actors).forEach((a, index) => {
       if (!a || typeof a !== 'object' || !isCrew(a.key) || own(actors, a.key)) return
@@ -483,17 +500,11 @@
       const shown = count > 0 ? status : 'idle'
       const cheer = (scene.cheer[a.key] || 0) > scene.t
       const puffEnd = scene.puff[a.key] || 0
-      let pose = 'idle', frame = reduced ? 0 : Math.floor((scene.t + index * 370) / 950) % 2
-      if (cheer) {
-        pose = 'celebrate'
-        frame = Math.floor(scene.t / 150) % 2
-      } else if (shown === 'working' || shown === 'handed') {
-        pose = 'sit'
-        frame = reduced ? 0 : Math.floor((scene.t + index * 90) / 170) % 2
-      } else if (shown === 'lost') {
-        pose = 'sit'
-        frame = 0
-      }
+      const pose = cheer ? 'celebrate' : shown === 'idle' ? 'idle' : 'sit'
+      const offset = pose === 'idle' ? index * 370 : pose === 'sit' ? index * 90 : 0
+      const frozen = reduced || (!cheer && shown === 'lost')
+      const frame = frozen ? 0
+        : frameAt(assets, a.key, pose, 'down', scene.t + offset)
       actors[a.key] = {
         status: shown, count, pose, frame, dir: 'down',
         label: truncate(a.label, 18),
@@ -501,6 +512,7 @@
         bubble: cheer || shown === 'idle' ? null : bubbleLine(a.bubble, shown),
         badge: count >= 2 ? 'x' + count : null,
         helper: count >= 2,
+        helperFrame: frozen ? 0 : frameAt(assets, 'visitor', 'sit', 'down', scene.t + offset, pose),
         alert: Boolean(a.alert),
         puff: puffEnd > scene.t ? 1 - (puffEnd - scene.t) / PUFF_MS : null
       }
@@ -510,12 +522,13 @@
     scene.actors = actors
   }
 
-  function deriveKasey(scene, snapshot, reduced) {
+  function deriveKasey(scene, snapshot, reduced, assets) {
     const kasey = scene.kasey
     const data = snapshot.kasey && typeof snapshot.kasey === 'object' ? snapshot.kasey : {}
     const moving = Boolean(kasey.path)
     kasey.pose = moving ? 'walk' : 'idle'
-    kasey.frame = moving ? Math.floor(scene.t / 110) % 4 : reduced || kasey.job ? 0 : Math.floor(scene.t / 950) % 2
+    kasey.frame = reduced || (!moving && kasey.job) ? 0
+      : frameAt(assets, 'kasey', kasey.pose, kasey.dir, scene.t)
     kasey.bubble = kasey.job ? null : kaseyBubble(data)
     kasey.alert = data.status === 'alert' || arr(data.sessions).some(s => s && typeof s === 'object' && s.alert)
   }
@@ -523,17 +536,17 @@
   // prev: the scene returned by the last call (null the first time). snapshot: the latest
   // section 5 snapshot. effects: effects to start now (from effectsCursor). dt: ms since the
   // last call. Returns a new scene; `prev` is not changed.
-  function advance(prev, snapshot, effects, dt, reducedMotion) {
+  function advance(prev, snapshot, effects, dt, reducedMotion, assets) {
     const scene = prev ? clone(prev) : initialScene()
     const snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
     const reduced = Boolean(reducedMotion)
     const elapsed = Number.isFinite(dt) && dt > 0 ? dt : 0
     scene.t += elapsed
     scene.sounds = []
-    for (const effect of arr(effects)) applyEffect(scene, effect, reduced)
+    for (const effect of arr(effects)) applyEffect(scene, effect, reduced, assets)
     if (reduced) settle(scene)
-    else stepKasey(scene, elapsed)
-    stepVisitors(scene, snap, elapsed, reduced)
+    else stepKasey(scene, elapsed, assets)
+    stepVisitors(scene, snap, elapsed, reduced, assets)
     scene.papers = scene.papers.filter(paper => scene.t < paper.t0 + paper.ms)
     for (const paper of scene.papers) {
       const k = (scene.t - paper.t0) / paper.ms
@@ -541,15 +554,15 @@
       paper.y = paper.y0 + (paper.y1 - paper.y0) * k - Math.sin(k * Math.PI) * 6
     }
     if (scene.kasey.path || scene.visitors.some(v => v.path)) sound(scene, 'footstep')
-    deriveActors(scene, snap, reduced)
-    deriveKasey(scene, snap, reduced)
+    deriveActors(scene, snap, reduced, assets)
+    deriveKasey(scene, snap, reduced, assets)
     scene.bob = reduced ? 0 : [0, -1, -2, -1][Math.floor(scene.t / 160) % 4]
     return scene
   }
 
   return {
     TILE, EFFECT_TTL_MS, SPEED, GIVE_MS, CELEBRATE_MS, PUFF_MS, STEP_MS, MAX_WAITING, BUBBLE_CHARS, VISIBLE_SLOTS,
-    layout, characterPosition, chairPositions, effectsCursor, advance, initialScene, findPath, isBlocked, standTile, anchor,
+    layout, characterPosition, chairPositions, frameAt, effectsCursor, advance, initialScene, findPath, isBlocked, standTile, anchor,
     bubbleLine, kaseyBubble, truncate, isCrew
   }
 })

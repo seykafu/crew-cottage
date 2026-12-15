@@ -19,6 +19,8 @@ All notable changes to Crew Cottage are listed here. The format follows [Keep a 
 - Day, twilight and night on the Toronto clock, with `?hour=` to preview.
 - `?demo=1` scripted demo (`public/demo.js`).
 - Optional art and audio through `public/assets/manifest.json`, with per-item procedural fallback, `?procedural=1` and `npm run check-assets`.
+- Double-resolution art (`scale: 2` in the manifest): 32x48 characters with six-frame walks, a brick-and-timber city office with optional decor tiles, and a chair at every desk.
+- A rising two-note done chime.
 - Pixel-art character sheets and tileset, a 61 s lo-fi music loop and four sound effects in `public/assets/`.
 - Sound toggle, off by default and remembered in the browser, with synthesized effects (`public/audio.js`).
 - Keyboard use of the crew list (arrow keys, Home, End) and reduced-motion support.

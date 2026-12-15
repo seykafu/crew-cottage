@@ -35,13 +35,15 @@ function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cottage-png-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const manifest = { version: 1, tile: 16, palette: ['#abcdef'],
-    tiles: { image: 'tileset.png', frames: { floor: [0, 0, 2, 1] } } }
+    tiles: { image: 'tileset.png', frames: { floor: [0, 0, 16, 16] } } }
   function write(name, data) { fs.writeFileSync(path.join(dir, name), data) }
   function run() {
     write('manifest.json', JSON.stringify(manifest))
     return spawnSync(process.execPath, [require.resolve('../bin/check-assets.js'), dir], { encoding: 'utf8' })
   }
-  write('tileset.png', png(2, 1, Buffer.from([0, 0, 1]), true))
+  const pixels = Buffer.alloc(17 * 16)
+  pixels[2] = 1
+  write('tileset.png', png(16, 16, pixels, true))
   return { run, write, manifest }
 }
 
@@ -59,19 +61,19 @@ test('indexed transparency, RGBA Sub and Paeth filters, shared palette and chara
   const valid = run()
   assert.equal(valid.status, 0, valid.stderr)
   assert.match(valid.stdout, /2 PNGs, 1 opaque/)
-  animations.sit.pop()
+  animations.sit = []
   animations.idle[0] = [0, 1, 16, 24]
   manifest.palette = ['#123456']
   const invalid = run()
   assert.equal(invalid.status, 1)
-  assert.match(invalid.stderr, /sit expected 2/)
+  assert.match(invalid.stderr, /sit expected at least one/)
   assert.match(invalid.stderr, /idle.*out of bounds/)
   assert.match(invalid.stderr, /Missing from palette.*abcdef/)
 })
 
 test('checker reports out-of-bounds tiles and missing files together', t => {
   const { manifest, run } = fixture(t)
-  manifest.tiles.frames.cat = [1, 0, 2, 1]
+  manifest.tiles.frames.cat = [1, 0, 23, 14]
   manifest.audio = { music: 'missing.m4a' }
   const result = run()
   assert.equal(result.status, 1)
@@ -91,4 +93,37 @@ test('checker rejects more than 32 distinct opaque colours and invalid PNGs', t 
   assert.match(result.stderr, /33 opaque colours/)
   write('tileset.png', 'invalid')
   assert.match(run().stderr, /Invalid PNG signature/)
+})
+
+test('checker scales tile and character dimensions and accepts variable frame counts', t => {
+  const { write, run, manifest } = fixture(t)
+  const rows = Buffer.alloc(65 * 96)
+  rows[1] = 1
+  write('tileset.png', png(64, 96, rows, true))
+  manifest.scale = 2
+  manifest.tile = 32
+  manifest.tiles.frames = { floor: [0, 0, 32, 32], shoji: [0, 0, 64, 80] }
+  const animations = {}
+  for (const name of ['walk_left', 'walk_right', 'walk_up', 'walk_down', 'idle', 'sit', 'celebrate']) {
+    animations[name] = Array(name === 'walk_left' ? 6 : 1).fill([0, 0, 32, 48])
+  }
+  manifest.characters = { kasey: { image: 'tileset.png', frameWidth: 32, frameHeight: 48, animations } }
+  const valid = run()
+  assert.equal(valid.status, 0, valid.stderr)
+  animations.walk_left[5] = [0, 0, 16, 24]
+  manifest.tiles.frames.shoji[3] = 40
+  manifest.tiles.frames.floor[2] = 16
+  const invalid = run()
+  assert.equal(invalid.status, 1)
+  assert.match(invalid.stderr, /walk_left\[5\].*32x48/)
+  assert.match(invalid.stderr, /shoji.*64x80/)
+  assert.match(invalid.stderr, /floor.*32x32/)
+})
+
+test('checker rejects intermediate alpha', t => {
+  const { write, run } = fixture(t)
+  const rows = Buffer.alloc(65 * 16)
+  rows[4] = 128
+  write('tileset.png', png(16, 16, rows))
+  assert.match(run().stderr, /alpha 0 or 255/)
 })

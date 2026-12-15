@@ -3,10 +3,17 @@
   'use strict'
 
   const ids = ['kasey', 'builder', 'writer', 'researcher', 'deep-researcher', 'artist', 'composer', 'codex', 'visitor']
-  const counts = { walk_down: 4, walk_up: 4, walk_left: 4, walk_right: 4, idle: 2, sit: 2, celebrate: 2 }
-  const tiles = ['floor', 'wall', 'window_day', 'window_night', 'desk', 'chair', 'table', 'corkboard',
-    'chalkboard', 'rug', 'plant', 'lamp_on', 'lamp_off', 'cat', 'door', 'prop_monitor', 'prop_typewriter',
-    'prop_books', 'prop_candle_globe', 'prop_easel', 'prop_keyboard', 'prop_terminal']
+  const poses = ['walk_down', 'walk_up', 'walk_left', 'walk_right', 'idle', 'sit', 'celebrate']
+  // Logical footprints, including transparent padding.
+  const tiles = {
+    floor: [16, 16], wall: [16, 48], window_day: [46, 35], window_night: [46, 35],
+    desk: [60, 24], chair: [16, 16], table: [88, 24], corkboard: [76, 33], chalkboard: [53, 32],
+    rug: [134, 57], plant: [19, 27], lamp_on: [13, 18], lamp_off: [13, 18], cat: [23, 14],
+    door: [28, 42], prop_monitor: [17, 15], prop_typewriter: [17, 16], prop_books: [17, 13],
+    prop_candle_globe: [48, 17], prop_easel: [17, 24], prop_keyboard: [18, 10], prop_terminal: [17, 15],
+    lantern: [12, 18], shoji: [32, 40], bonsai: [16, 16], tea_set: [16, 10],
+    scroll: [14, 30], coat_rack: [14, 34], umbrella_stand: [10, 16]
+  }
   const sounds = ['music', 'handoff', 'done', 'alert', 'footstep']
   const record = v => v !== null && typeof v === 'object' && !Array.isArray(v)
   function validPath(path, audio = false) {
@@ -17,11 +24,14 @@
 
   function validate(raw, { inspectImage } = {}) {
     const errors = [], characters = {}, audio = {}, palette = [], frames = {}
-    const result = { errors, characters, audio, palette, tiles: { frames } }
-    if (!record(raw) || raw.version !== 1 || raw.tile !== 16) {
-      errors.push('Expected manifest version 1 and tile 16')
+    const scale = raw?.scale === undefined ? 1 : raw.scale
+    const result = { scale: 1, errors, characters, audio, palette, tiles: { frames } }
+    if (!record(raw) || raw.version !== 1 || ![1, 2].includes(scale) || raw.tile !== 16 * scale) {
+      errors.push('Expected manifest version 1, scale 1 or 2 and tile 16 × scale')
       return result
     }
+    result.scale = scale
+    const width = 16 * scale, height = 24 * scale
     if (!Array.isArray(raw.palette)) errors.push('Expected palette array')
     else {
       if (raw.palette.length > 32) errors.push('Palette exceeds 32 colours')
@@ -43,35 +53,35 @@
         return false
       })
     }
-    function rect(value, name, character = false) {
+    function rect(value, name, w, h) {
       if (Array.isArray(value) && value.length === 4 && value.every(Number.isSafeInteger) &&
-          value[0] >= 0 && value[1] >= 0 && value[2] > 0 && value[3] > 0 &&
-          (!character || (value[2] === 16 && value[3] === 24))) return value
-      errors.push(name + ' invalid rectangle' + (character ? ' (expected 16x24)' : ''))
+          value[0] >= 0 && value[1] >= 0 && value[2] === w && value[3] === h) return value
+      errors.push(name + ' invalid rectangle (expected ' + w + 'x' + h + ')')
       return null
     }
     for (const [id, sheet] of entries(raw.characters, 'characters', ids)) {
       const validImage = validPath(sheet?.image)
       if (!validImage) errors.push(id + ' invalid image path')
       const inspect = validImage && inspectImage ? inspectImage(sheet.image) : null
-      if (sheet?.frameWidth !== 16 || sheet?.frameHeight !== 24) errors.push(id + ' expected 16x24 frame size')
+      const validSize = sheet?.frameWidth === width && sheet?.frameHeight === height
+      if (!validSize) errors.push(id + ' expected ' + width + 'x' + height + ' frame size')
       const animations = {}
-      entries(sheet?.animations, id + '.animations', Object.keys(counts))
-      for (const [name, count] of Object.entries(counts)) {
+      entries(sheet?.animations, id + '.animations', poses)
+      for (const name of poses) {
         const list = sheet?.animations?.[name]
-        if (!Array.isArray(list) || list.length !== count) {
-          errors.push(id + '.' + name + ' expected ' + count + ' frames')
-          if (!Array.isArray(list)) continue
+        if (!Array.isArray(list) || !list.length) {
+          errors.push(id + '.' + name + ' expected at least one frame')
+          continue
         }
         const cells = list.map((value, i) => {
           const label = id + '.' + name + '[' + i + ']'
-          const cell = rect(value, label, true)
+          const cell = rect(value, label, width, height)
           inspect?.(label, cell)
           return cell
         })
-        if (cells.length === count) animations[name] = cells
+        animations[name] = cells
       }
-      if (validImage && sheet.frameWidth === 16 && sheet.frameHeight === 24) {
+      if (validImage && validSize) {
         characters[id] = { image: sheet.image, animations }
       }
     }
@@ -80,8 +90,9 @@
       else result.tiles.image = raw.tiles.image
       if (raw.tiles?.frames === undefined) errors.push('Missing tiles.frames')
       const inspect = result.tiles.image ? inspectImage?.(result.tiles.image) : null
-      for (const [name, value] of entries(raw.tiles?.frames, 'tiles.frames', tiles)) {
-        frames[name] = rect(value, name)
+      for (const [name, value] of entries(raw.tiles?.frames, 'tiles.frames', Object.keys(tiles))) {
+        const [w, h] = tiles[name]
+        frames[name] = rect(value, name, w * scale, h * scale)
         inspect?.(name, frames[name])
       }
     }
@@ -102,7 +113,9 @@
     const image = images.get(sheet?.image)
     if (!image) return null
     const name = pose === 'walk' ? 'walk_' + direction : pose
-    const rect = kind === 'tile' ? sheet.frames[id] : sheet.animations[name]?.[frame]
+    const list = sheet.animations?.[name]
+    // A newly loaded sheet can replace a longer procedural cycle between ticks.
+    const rect = kind === 'tile' ? sheet.frames[id] : list?.[frame % list.length]
     return inside(rect, image.naturalWidth, image.naturalHeight) ? { image, rect } : null
   }
 

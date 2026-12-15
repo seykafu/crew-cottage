@@ -61,6 +61,7 @@ function decode(file, colors) {
       const offset = indexed ? pixels[i] * 3 : i
       if (indexed && offset >= palette.length) throw Error('Invalid PNG palette index')
       const opacity = indexed ? (alpha?.[pixels[i]] ?? 255) : pixels[i + 3]
+      if (opacity !== 0 && opacity !== 255) throw Error('Expected alpha 0 or 255')
       if (opacity === 255) colors.add('#' + (indexed ? palette : pixels).toString('hex', offset, offset + 3))
     }
   }
