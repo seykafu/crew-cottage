@@ -3,6 +3,7 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { createState } = require('./lib/state')
+const { createHub } = require('./lib/hub')
 const roster = require('./lib/roster')
 
 const root = path.join(__dirname, 'public')
@@ -38,6 +39,7 @@ function createServer(options = {}) {
   const dir = options.dir || options.home || process.env.CREW_COTTAGE_HOME || path.join(home, '.crew-cottage')
   const timers = options.timers || { setTimeout, clearTimeout, setInterval, clearInterval }
   const state = createState({ home, dir, now: options.now || Date.now, timers, fs, record: options.record })
+  const hub = createHub({ fs, dir, now: options.now || Date.now })
   const clients = new Set()
   const message = () => 'event: state\ndata: ' + JSON.stringify(state.snapshot()) + '\n\n'
   state.onChange(() => {
@@ -45,7 +47,8 @@ function createServer(options = {}) {
     for (const client of clients) client.write(update)
   })
 
-  function subscribe(res) {
+  // `alive` is only passed for a browser that came through the hub listener.
+  function subscribe(res, alive) {
     let blocked = false, pending = null, timeout
     function write(frame) {
       if (blocked) {
@@ -59,8 +62,12 @@ function createServer(options = {}) {
     }
     const client = { write, end: () => blocked ? res.destroy() : res.end() }
     clients.add(client)
-    const heartbeat = timers.setInterval(() => {
+    const beat = () => {
       if (!blocked) write(': heartbeat\n\n')
+    }
+    const heartbeat = timers.setInterval(!alive ? beat : () => {
+      const drop = () => res.destroy()
+      return alive().then(ok => ok ? beat() : drop(), drop)
     }, 20000)
     res.on('drain', () => {
       timers.clearTimeout(timeout)
@@ -77,7 +84,8 @@ function createServer(options = {}) {
     write(message())
   }
 
-  function hook(req, res) {
+  // `device` is only passed for a post that came through the hub listener.
+  function hook(req, res, device) {
     function acknowledge() {
       if (!res.writableEnded) res.writeHead(200, { 'Content-Length': 0 }).end()
     }
@@ -96,16 +104,16 @@ function createServer(options = {}) {
       if (size <= 1024 * 1024) chunks.push(chunk)
       else acknowledge()
     })
-    req.on('end', () => {
+    function receive() {
       if (res.writableEnded) return
-      const body = Buffer.concat(chunks).toString()
+      const body = hub.scrub(Buffer.concat(chunks).toString())
       let payload
       try {
         payload = JSON.parse(body)
       } catch {
         return acknowledge()
       }
-      const applied = state.applyEvent(payload)
+      const applied = state.applyEvent(payload, device)
       if (payload?.hook_event_name !== 'PreToolUse' || payload.tool_name !== 'Bash') return acknowledge()
       // A resume can truncate a previous result as soon as we acknowledge.
       const timeout = timers.setTimeout(acknowledge, 300)
@@ -114,17 +122,13 @@ function createServer(options = {}) {
         acknowledge()
       }
       applied.then(finish, finish)
-    })
+    }
+    // With a config.json on disk, look for a token made a moment ago before scrubbing with the old one.
+    // With none (the default install) nothing is read and the event is handled in the same tick as before.
+    req.on('end', () => hub.configured ? hub.load().then(receive) : receive())
   }
 
-  const server = http.createServer((req, res) => {
-    const port = req.socket.localPort
-    if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) {
-      req.resume()
-      return res.writeHead(403, { 'Content-Length': 0 }).end()
-    }
-    const url = req.url.split('?')[0]
-    if (req.method === 'POST' && url === '/hook') return hook(req, res)
+  function route(req, res, url, alive) {
     if (req.method !== 'GET') return res.writeHead(405).end()
     if (url === '/api/state') return json(res, state.snapshot())
     if (url === '/api/history') {
@@ -133,17 +137,49 @@ function createServer(options = {}) {
     }
     if (url === '/api/roster') return json(res, roster)
     if (url === '/events') {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
-      return subscribe(res)
+      // Behind the proxy, also ask every hop not to compress or hold back the stream.
+      res.writeHead(200, alive
+        ? { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' }
+        : { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
+      return subscribe(res, alive)
     }
     serveFile(url, res)
+  }
+
+  // Headers only a reverse proxy adds. The main port is for this computer alone.
+  const proxied = headers => Object.keys(headers).some(name =>
+    /^(?:forwarded|x-forwarded-(?:for|host|proto)|tailscale-.*)$/.test(name))
+
+  const server = http.createServer((req, res) => {
+    const port = req.socket.localPort
+    // With hub mode on, a proxy pointed at this port by mistake must not pass for a local client:
+    // the Host header alone is whatever the far end chose to send.
+    if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host) ||
+        (hub.active && proxied(req.headers))) {
+      req.resume()
+      return res.writeHead(403, { 'Content-Length': 0 }).end()
+    }
+    const url = req.url.split('?')[0]
+    if (req.method === 'POST' && url === '/hook') return hook(req, res)
+    route(req, res, url)
   })
+
+  // Hub mode: a second loopback listener for `tailscale serve` to proxy to. Because it has its own
+  // port, "came from another device" is a fact about the socket, not a guess from request headers.
+  const hubServer = http.createServer((req, res) => {
+    hub.handle(req, res, { hook, route }).catch(() => res.destroy())
+  })
+  // The proxy reuses its connections to this port. Node's default closes an idle one after 5 s, and a
+  // hook post that lands on a connection being closed is lost (the proxy cannot replay a POST). Outlast
+  // the proxy's own idle timeout (90 s by default in Go) so the proxy is always the side that closes.
+  hubServer.keepAliveTimeout = 120000
 
   return {
     server,
+    hubServer,
     async listen() {
       await state.init()
-      return new Promise((resolve, reject) => {
+      const address = await new Promise((resolve, reject) => {
         const failed = error => state.close().then(() => reject(error), reject)
         server.once('error', failed)
         server.listen(port, '127.0.0.1', () => {
@@ -151,12 +187,32 @@ function createServer(options = {}) {
           resolve(server.address())
         })
       })
+      const config = await hub.load()
+      if (config) await new Promise(ready => {
+        const unavailable = error => {
+          console.error(`Crew Cottage: hub port is unavailable (${error.code}). Hub mode is off.`)
+          ready()
+        }
+        hubServer.once('error', unavailable)
+        hubServer.listen(options.hubPort ?? config.port, '127.0.0.1', () => {
+          hubServer.off('error', unavailable)
+          ready()
+        })
+      })
+      return address
     },
+    // The hub's public names and its loopback port, or null when hub mode is off.
+    hubAddress: () => hubServer.listening && hub.active
+      ? { hosts: hub.active.hosts, port: hubServer.address().port } : null,
     async close() {
       for (const client of clients) client.end()
       await new Promise(resolve => {
         server.close(resolve)
         server.closeIdleConnections?.()
+      })
+      if (hubServer.listening) await new Promise(resolve => {
+        hubServer.close(resolve)
+        hubServer.closeIdleConnections?.()
       })
       await state.close()
     }
@@ -173,6 +229,11 @@ if (require.main === module) {
     process.once('SIGINT', shutdown)
     process.once('SIGTERM', shutdown)
     console.log(`Crew Cottage at http://${address}:${port}`)
+    const published = app.hubAddress()
+    if (published) {
+      console.log(`Hub mode on: https://${published.hosts[0]} for your tailnet, once you run ` +
+        `"tailscale serve --bg ${published.port}"`)
+    }
   })
 }
 

@@ -4,7 +4,8 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { parseOptions } = require('../lib/cli')
 const { isDeepStrictEqual } = require('node:util')
-const { EVENTS, hookUrl, isOurs, install, uninstall } = require('../lib/hooks-config')
+const { EVENTS, hookUrl, hubTarget, isOurs, install, uninstall } = require('../lib/hooks-config')
+const { TOKEN_ENV, SECRET_RE } = require('../lib/hub-config')
 
 function backupFile(file) {
   // Reserve the next available timestamp if two changes happen in one second.
@@ -52,15 +53,22 @@ function ownedEvents(settings) {
 }
 
 function main() {
-  const { positionals, values } = parseOptions(['port'], ['dry-run'])
+  const { positionals, values } = parseOptions(['port', 'hub', 'device'], ['dry-run'])
   const [action] = positionals
   if (positionals.length !== 1 || !['install', 'uninstall'].includes(action)) {
-    throw new Error('Usage: node bin/hooks.js install|uninstall [--port N] [--dry-run]')
+    throw new Error('Usage: node bin/hooks.js install|uninstall [--port N | --hub https://<machine>.<tailnet>.ts.net [--device NAME]] [--dry-run]')
   }
   const port = values.port ?? (process.env.CREW_COTTAGE_PORT || '4517')
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
     throw new Error('Port must be an integer from 1 to 65535')
   }
+  const installing = action === 'install'
+  if (values.hub === undefined ? values.device !== undefined : !installing || values.port !== undefined) {
+    throw new Error('--hub and --device go together, with install, and without --port')
+  }
+  // The other computer's own name is a fair default label, cut down to what the hub accepts.
+  const hostname = os.hostname().split('.')[0].replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, 24)
+  const target = values.hub === undefined ? Number(port) : hubTarget(values.hub, values.device ?? hostname)
 
   const file = path.join(os.homedir(), '.claude', 'settings.json')
   const stat = fs.statSync(file, { throwIfNoEntry: false })
@@ -77,8 +85,7 @@ function main() {
     }
   }
 
-  const installing = action === 'install'
-  const result = installing ? install(settings, Number(port)) : uninstall(settings)
+  const result = installing ? install(settings, target) : uninstall(settings)
   const content = JSON.stringify(result, null, 2) + '\n'
   const dry = values['dry-run']
   const report = dry ? console.error : console.log
@@ -98,9 +105,22 @@ function main() {
     const skipped = EVENTS.filter(event => !events.includes(event))
     if (skipped.length) console.warn('Warning: skipped malformed hook settings for ' + skipped.join(', '))
     const allowed = settings.allowedHttpHookUrls
-    const url = hookUrl(Number(port))
+    const url = hookUrl(target)
     if (allowed !== undefined && !(Array.isArray(allowed) && allowed.some(pattern => matches(pattern, url)))) {
       console.warn(`Warning: allowedHttpHookUrls does not allow ${url}`)
+    }
+    if (typeof target === 'object') {
+      report(`Hub: ${url} as device "${target.device}"`)
+      report(`Token: Claude Code reads it from ${TOKEN_ENV} in its own environment. It is not written to settings.json.`)
+      const vars = settings.httpHookAllowedEnvVars
+      if (vars !== undefined && !(Array.isArray(vars) && vars.includes(TOKEN_ENV))) {
+        console.warn(`Warning: httpHookAllowedEnvVars does not allow ${TOKEN_ENV}`)
+      }
+      // Say whether it is set, never what it is.
+      if (!SECRET_RE.test(process.env[TOKEN_ENV] || '')) {
+        console.warn(`Warning: ${TOKEN_ENV} is not set in this shell. Until Claude Code starts with it, the hub ` +
+          'refuses this computer\'s events (Claude itself is not affected). See docs/DEVICES.md.')
+      }
     }
     report('Hooks load at session start. Restart open Claude sessions or review /hooks to pick up changes.')
   }
