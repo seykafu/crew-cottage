@@ -51,7 +51,8 @@ Replace the rectangles and palette with the actual sheet coordinates and colours
 - Include version, tile and palette. Characters, tiles and audio are independent
   optional sections. Omit individual characters, tiles or sounds as needed.
   An unavailable image, animation or invalid frame leaves the matching drawing
-  procedural. The checker requires all seven animations for each declared character.
+  procedural. If only `cat_blink` is unavailable, the renderer keeps showing `cat`.
+  The checker requires all seven animations for each declared character.
 - Paths are relative to this directory. Use ASCII letters, digits, underscores,
   hyphens, dots and single forward slashes between components. No schemes, leading
   slash, double dots, backslashes, query strings or fragments.
@@ -99,7 +100,8 @@ status marks, evening tint and lamp glow out of the art.
 | plant | 19×27 | Include pot |
 | lamp_on | 13×18 | Night and twilight |
 | lamp_off | 13×18 | Day |
-| cat | 23×14 | (370, 116). Include bed |
+| cat | 23×14 | (370, 116). Khione, a white Persian, awake in her green bed |
+| cat_blink | 23×14 | Optional. Same placement and art as `cat`, with both eyes closed |
 | door | 28×42 | (282, 6). Include frame |
 | prop_monitor | 17×15 | Builder |
 | prop_typewriter | 17×16 | Writer, including paper |
@@ -109,6 +111,10 @@ status marks, evening tint and lamp glow out of the art.
 | prop_keyboard | 18×10 | Composer |
 | prop_terminal | 17×15 | Codex |
 | table | 88×24 | No longer drawn (the old farmhouse table). Still accepted |
+
+The optional `cat_blink` tile matches `cat` exactly in size (46×28 art pixels at
+scale 2). Keep the ears, fur and bed aligned so only the eyes change during a
+slow blink.
 
 Two footprints changed when the room grew. Art made to the old size still passes
 the checker, which prints an `older footprint` note for it.

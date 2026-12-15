@@ -87,7 +87,7 @@ test('scale defaults to one and must match the source tile size', () => {
   }
 })
 
-test('renderer repeats logical tiles and draws only available decor and stands', () => {
+function renderer() {
   const fs = require('node:fs')
   const vm = require('node:vm')
   const source = fs.readFileSync(require.resolve('../public/game'), 'utf8')
@@ -107,6 +107,43 @@ test('renderer repeats logical tiles and draws only available decor and stands',
   // Run the drawing code without starting the event stream or timers.
   vm.runInContext(source.slice(source.indexOf('const { layout'), source.indexOf('function play('))
     .replace('export { layout }', ''), env)
+  return { env, canvas, ctx, calls, fills, draw: code => vm.runInContext(code, env) }
+}
+
+test('Khione uses the closed eyes only during a blink with a usable alternate tile', () => {
+  const { env, calls, fills, draw } = renderer()
+  draw("images.set('t.png', {naturalWidth: 92, naturalHeight: 28})")
+  for (const offset of [undefined, 46, 48]) {
+    const frames = { cat: [0, 0, 46, 28] }
+    if (offset !== undefined) frames.cat_blink = [offset, 0, 46, 28]
+    env.manifest = validate({ ...base, scale: 2, tile: 32, tiles: { image: 't.png', frames } })
+    assert.deepEqual(env.manifest.errors, [])
+    calls.length = 0
+    draw('assets = manifest; cat(2, 3, 0); cat(2, 3, 1)')
+    const open = [0, 0, 46, 28, 0, 0, 23, 14]
+    assert.deepEqual(calls, [open, offset === 46 ? [46, ...open.slice(1)] : open])
+    assert.deepEqual(fills, [])
+  }
+})
+
+test('procedural Khione stays inside the bed tile through blinks, ear flicks and stretches', () => {
+  const { fills, draw } = renderer()
+  function pose(blink, ear, tall) {
+    fills.length = 0
+    draw(`cat(2, 3, ${blink}, { ear: ${ear}, tall: ${tall} })`)
+    for (const [x, y, w, h] of fills) assert.ok(x >= 0 && y >= 0 && x + w <= 23 && y + h <= 14)
+    return fills.slice()
+  }
+  const open = pose(false, false, false)
+  assert.notDeepEqual(pose(true, false, false), open)
+  assert.notDeepEqual(pose(false, true, false), open)
+  assert.notDeepEqual(pose(false, false, true), open)
+  pose(true, true, true)
+})
+
+test('renderer repeats logical tiles and draws only available decor and stands', () => {
+  const vm = require('node:vm')
+  const { env, canvas, ctx, calls, fills } = renderer()
   vm.runInContext('optionalDecor()', env)
   assert.deepEqual(fills, [])
   assert.deepEqual(calls, [])

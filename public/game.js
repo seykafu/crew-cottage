@@ -2,7 +2,7 @@ import { createPanel } from './panel.js'
 
 // The animation model and the demo script are classic scripts loaded before this module.
 const { layout, characterPosition, chairPositions, frameAt, standFrame, advance, effectsCursor, truncate, roomSize,
-        isCrew, textWidth, boardSlates, boardLayout, calmRoom, TILE, WIDTH: W, HEIGHT: H } = globalThis.CrewAnim
+        isCrew, textWidth, boardSlates, boardLayout, calmRoom, catBlink, TILE, WIDTH: W, HEIGHT: H } = globalThis.CrewAnim
 export { layout }
 
 const canvas = document.querySelector('main > canvas')
@@ -355,33 +355,66 @@ function lamp(x, y, glow, lit) {
   p('#fff4aa', -5, -13, 11, 3)
 }
 
-// `pet` is the cat's whimsy: `ear` flicks an ear, `tall` arches its back a pixel.
+// Khione, the white Persian. Both frames share her ear flick and stretch.
 function cat(x, y, blink, pet) {
   const { ear, seam } = layout.cat
-  if (tilePose('cat', x - 2, y - 3, { tall: pet?.tall && seam })) {
-    // A flick: the ear stands two pixels higher for a moment.
-    if (pet?.ear) {
-      const p = brush(ctx, x - 2 + ear[0], y - 3 + ear[1] - (pet.tall ? 1 : 0))
-      p(wood, -1, -1, 3, 1)
-      p(honey, 0, -1)
-      p(wood, 0, -2)
-    }
+  const name = blink && tileSize('cat_blink') && tileSize('cat') ? 'cat_blink' : 'cat'
+  if (tilePose(name, x - 2, y - 3, { tall: pet?.tall && seam })) {
+    // A flick: the ear's tip stands a pixel higher for a moment, in the art's own outline colour.
+    if (pet?.ear) brush(ctx, x - 2 + ear[0], y - 3 + ear[1] - (pet.tall ? 1 : 0))('#495563', 0, -1)
     return
   }
-  const up = pet?.tall ? 1 : 0, flick = pet?.ear ? 2 : 0
-  const p = brush(ctx, x, y)
-  p(wood, -2, 8, 23, 3)
-  p(ink, 2, -up, 16, 10 + up)
-  p(honey, 3, 1 - up, 14, 8 + up)
-  p(ink, -1, -3, 3, 10)
-  p(ink, 7, -3 + flick, 3, 10 - flick)
-  p(light, 0, -1, 9, 9)
-  p(paper, 3, 4, 4, 4)
-  for (const x of [1, 6]) p(ink, x, 3, 2, blink ? 2 : 1)
-  p(ink, 4, 5)
-  p(light, 10, 7, 10, 3)
-  p(paper, 10, 7, 3, 3)
-  p(wood, 14, 1, 2, 4)
+  const p = brush(ctx, x - 2, y - 3)
+  const fur = '#d7e9e3', shade = '#d2d4d6', pink = '#f087a3'
+  // Green bolster bed, with the front rim peeking out below her paws.
+  p(dark, 2, 5, 19, 9)
+  p(dark, 0, 7, 23, 5)
+  p(leaf, 1, 7, 21, 5)
+  p(leaf, 3, 6, 17, 7)
+  p('#85a778', 3, 12, 17)
+
+  // The back rises behind the ruff. The plume curls in towards her front paws.
+  const up = pet?.tall ? 1 : 0
+  p(shade, 10, 4 - up, 10, 7 + up)
+  p(fur, 11, 3 - up, 8, 6 + up)
+  p(paper, 13, 2 - up, 4)
+  p(paper, 12, 3 - up, 6, 2)
+  p(shade, 18, 6, 3, 4)
+  p(fur, 19, 6, 2, 4)
+  p(fur, 15, 9, 5, 2)
+  p(fur, 13, 10, 5, 2)
+  p(paper, 20, 7, 2, 2)
+  p(paper, 17, 9, 4)
+  p(paper, 14, 10, 4)
+  p(paper, 13, 9, 2)
+
+  // Small tufted ears, broad cheeks and a short muzzle.
+  for (const left of [4, 10]) {
+    const top = left === 10 && pet?.ear ? 0 : 1
+    p(fur, left, top, 3, 4 - top)
+    p(paper, left === 4 ? 4 : 12, top)
+    p('#f7b3c5', left + 1, top + 1)
+  }
+  p(shade, 4, 5, 10, 5)
+  p(fur, 5, 3, 7, 8)
+  p(fur, 3, 4, 11, 5)
+  p(fur, 2, 6, 13, 2)
+  p(fur, 2, 9, 3)
+  p(fur, 12, 9, 2)
+  p(paper, 6, 2, 5, 2)
+  p(paper, 4, 4, 9, 2)
+  p(paper, 5, 7, 7, 2)
+  for (const left of [5, 10]) {
+    if (blink) p(ink, left, 6, 2)
+    else {
+      p('#4f9d5d', left, 5, 2, 2)
+      p(dark, left === 5 ? 6 : 10, 5, 1, 2)
+    }
+    p(paper, left, 10, 2, 2)
+  }
+  p(pink, 8, 7)
+  p('#8f959d', 7, 8)
+  p('#8f959d', 9, 8)
 }
 
 const props = {
@@ -1073,7 +1106,7 @@ function render() {
   for (const [x, y] of layout.plants) things.push({ z: y, draw: () => plant(x, y) })
   for (const [x, y] of layout.lamps) things.push({ z: y, draw: () => lamp(x, y, false, night || twilight) })
   things.push({ z: layout.cat.y + 11, draw: () =>
-    drawSprite('cat', 'cat', 'idle', Number(!still && scene.t % 6300 > 6100), 'left', layout.cat.x, layout.cat.y) })
+    drawSprite('cat', 'cat', 'idle', Number(catBlink(scene.t, still, calm)), 'left', layout.cat.x, layout.cat.y) })
 
   // The far half of the table goes behind Kasey; the near rim and the closed flap in front of him.
   things.push({ z: table.y + 26, draw: () =>

@@ -86,7 +86,7 @@
     lamps: [[8, 156], [392, 156], [280, 252]],
     // `ear` and `seam` place the cat's little movements on its art (see Whimsy): the tip of an
     // ear as [x, y] from the frame's top left, and the row its body stretches at.
-    cat: { x: 372, y: 119, ear: [9, 0], seam: 5 },
+    cat: { x: 372, y: 119, ear: [12, 0], seam: 8 },
     // Optional art uses logical top-left pixels. Only the base occupies floor tiles.
     optional: {
       lantern: { x: 249, y: 3 },
@@ -1283,6 +1283,11 @@
     }
   }
 
+  // Khione closes her eyes for the last 450 ms of each eight seconds of scene time.
+  function catBlink(time, reducedMotion, calm) {
+    return !reducedMotion && !calm && time % 8000 >= 7550
+  }
+
   // The cat's and the dog's gags: a flag for the renderer, or motes.
   function playPet(scene, gag) {
     const { who, name, at } = gag
@@ -1539,6 +1544,6 @@
     effectsCursor, advance, initialScene, findPath, isBlocked, standTile, anchor, bubbleLine, kaseyBubble, truncate,
     isCrew, textWidth, boardLetters, boardSlates, boardLayout,
     GAG_SLOT_MS, MAX_GAGS, MAX_PARTICLES, AHA_MS, AHA_REST_MS, WAVE_MS, gagMs, repertoire, gagsAt, gagFor,
-    workPhase, calmRoom
+    workPhase, calmRoom, catBlink
   }
 })

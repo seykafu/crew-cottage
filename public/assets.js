@@ -5,10 +5,11 @@
   const ids = ['kasey', 'builder', 'writer', 'researcher', 'deep-researcher', 'artist', 'composer', 'codex', 'visitor']
   const poses = ['walk_down', 'walk_up', 'walk_left', 'walk_right', 'idle', 'sit', 'celebrate']
   // Logical footprints, including transparent padding. `table` is no longer drawn.
+  const catSize = [23, 14]
   const tiles = {
     floor: [16, 16], wall: [16, 48], window_day: [46, 35], window_night: [46, 35],
     desk: [60, 24], chair: [16, 16], table: [88, 24], corkboard: [76, 33], chalkboard: [88, 34],
-    rug: [192, 92], plant: [19, 27], lamp_on: [13, 18], lamp_off: [13, 18], cat: [23, 14],
+    rug: [192, 92], plant: [19, 27], lamp_on: [13, 18], lamp_off: [13, 18], cat: catSize, cat_blink: catSize,
     door: [28, 42], prop_monitor: [17, 15], prop_typewriter: [17, 16], prop_books: [17, 13],
     prop_candle_globe: [48, 17], prop_easel: [17, 24], prop_keyboard: [18, 10], prop_terminal: [17, 15],
     meeting_table: [144, 72], meeting_gate: [24, 26],

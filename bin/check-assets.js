@@ -102,6 +102,7 @@ function check(dir) {
       if (size && rect && !inside(rect, size.width, size.height)) errors.push(name + ' out of bounds')
     }
   }
+  // Shared validation checks optional frames such as cat_blink against their logical footprints.
   const { audio, palette, outdated, errors: invalid } = validate(raw, { inspectImage })
   errors.push(...invalid)
   for (const file of Object.values(audio)) {

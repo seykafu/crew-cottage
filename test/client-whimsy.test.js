@@ -515,3 +515,26 @@ test('nothing flashes faster than three times a second', () => {
     })
   }
 })
+
+test('Khione blinks for 450 ms every eight seconds unless motion is reduced or the room is calm', () => {
+  const { catBlink } = anim
+  const calm = calmRoom('?calm=1')
+  function blinks() {
+    const intervals = []
+    let start = null
+    for (let t = 0; t <= 24000; t++) {
+      if (catBlink(t, false, false)) {
+        if (start === null) start = t
+        assert.equal(catBlink(t, true, false), false)
+        assert.equal(catBlink(t, false, calm), false)
+      } else if (start !== null) {
+        intervals.push([start, t - start])
+        start = null
+      }
+    }
+    return intervals
+  }
+  const first = blinks()
+  assert.deepEqual(first, [[7550, 450], [15550, 450], [23550, 450]])
+  assert.deepEqual(blinks(), first)
+})

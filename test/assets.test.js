@@ -181,3 +181,21 @@ test('the shipped chalkboard art is plain slate wherever the counts are written'
   assert.deepEqual([...colours.values()], [slate.w * slate.h * scale * scale], 'colours on the slate: ' + [...colours.keys()].join(' '))
   assert.notEqual([...colours.keys()][0], null)
 })
+
+test('checker accepts an optional cat_blink with the same footprint as cat', t => {
+  const { run, write, manifest } = fixture(t)
+  const pixels = Buffer.alloc(93 * 28)
+  pixels[1] = 1
+  write('tileset.png', png(92, 28, pixels, true))
+  manifest.scale = 2
+  manifest.tile = 32
+  const frames = { cat: [0, 0, 46, 28] }
+  manifest.tiles.frames = frames
+  assert.equal(run().status, 0)
+  frames.cat_blink = [46, 0, 46, 28]
+  assert.equal(run().status, 0)
+  frames.cat_blink = [46, 0, 44, 28]
+  const invalid = run()
+  assert.equal(invalid.status, 1)
+  assert.match(invalid.stderr, /cat_blink invalid rectangle \(expected 46x28\)/)
+})

@@ -6,6 +6,7 @@ All notable changes to Crew Cottage are listed here. The format follows [Keep a 
 
 ### Added
 
+- Khione, a white Persian with green eyes, is the office cat: awake in her bed, with a slow blink (the optional `cat_blink` tile) alongside the ear flick, stretch and purr. The code-drawn fallback cat matches.
 - Idle gags at the meeting table: each crew member, Kasey, the cat and the dog has its own small animations (a wrench toss, drifting notes, a constellation, a clipboard tick, a tail wag) plus shared ones (hop, stretch, look, spin, nod off, foot tap), one every 20 to 60 seconds and never more than two at once. Neighbours wave when someone comes back from a desk.
 - Working phases at the desk: "thinking" with cycling dots, "waiting" with an hourglass while a child run is open, trade-specific motes while a tool runs, a sparkle when a tool finishes and confetti when a run finishes.
 - `?calm=1` for a still room; reduced motion switches the same things off.
@@ -38,6 +39,7 @@ All notable changes to Crew Cottage are listed here. The format follows [Keep a 
 
 ### Changed
 
+- Palette: a near-white (`#f4f0e8`) replaces the darker of the two near-identical dark browns (`#412412`, merged into `#2e190f`), still 32 colours. The dog's white patches use it.
 - The snapshot sent to the page now carries crew, sessions, visitors, board, log and effects, not just an event count and the last event.
 - Hook requests are acknowledged with an empty `200` instead of a JSON `{}` body, so the server never sends back a decision.
 - Raw hook recording is now opt in (`CREW_COTTAGE_RECORD=1`).
