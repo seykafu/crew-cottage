@@ -84,7 +84,9 @@
     // Floor decor: [x, y] is the middle of the base in logical pixels.
     plants: [[9, 60], [390, 60], [9, 124], [390, 252], [9, 268]],
     lamps: [[8, 156], [392, 156], [280, 252]],
-    cat: { x: 372, y: 119 },
+    // `ear` and `seam` place the cat's little movements on its art (see Whimsy): the tip of an
+    // ear as [x, y] from the frame's top left, and the row its body stretches at.
+    cat: { x: 372, y: 119, ear: [9, 0], seam: 5 },
     // Optional art uses logical top-left pixels. Only the base occupies floor tiles.
     optional: {
       lantern: { x: 249, y: 3 },
@@ -94,7 +96,9 @@
       tea_set: { x: 384, y: 186, base: [[24, 12]] },
       coat_rack: { x: 264, y: 26, base: [[16, 3], [17, 3]] },
       umbrella_stand: { x: 311, y: 44, base: [[19, 3]] },
-      dog: { x: 106, y: 190, base: [[7, 12]] }
+      // `tail` and `seam` are measured from the first dog art: the tail as [x, y, w, h] from
+      // the frame's top left, and the row above which the dog lifts its head.
+      dog: { x: 106, y: 190, base: [[7, 12]], tail: [1, 12, 6, 5], seam: 9 }
     },
     // Tiles under the plants, the lamps and the cat bed.
     decor: [[0, 3], [24, 3], [0, 7], [24, 15], [0, 16], [0, 9], [24, 9], [17, 15], [23, 7], [24, 7]]
@@ -397,7 +401,8 @@
       lastStep: -STEP_MS,
       sounds: [],               // [{ name, ok? }] emitted by the last advance
       kasey: { x, y, dir: 'down', pose: 'idle', frame: 0, moving: false, lean: [0, 0],
-               path: null, i: 0, p: 0, job: null, queue: [], bubble: null, alert: false },
+               path: null, i: 0, p: 0, job: null, queue: [], bubble: null, alert: false,
+               idleSince: null, gag: null, tweak: null },
       gateOpen: false,          // the flap is up while Kasey is out of the hole
       pending: {},              // actor key -> run IDs for handoffs Kasey has not delivered yet
       cheer: {}, puff: {},      // actor key -> scene time the hop or the puff ends
@@ -406,7 +411,12 @@
       visitors: [],
       extraVisitors: 0,
       papers: [],
-      bob: 0
+      bob: 0,
+      // Whimsy (see below). All of it stays empty with reduced motion or a calm room.
+      parents: {},              // run ID -> the crew member who handed that run on and waits for it
+      greet: null,              // { a, b, t0, until }: two neighbours waving as one comes back
+      pets: { cat: { ear: false, tall: false }, dog: { wag: false, up: false, until: 0 } },
+      particles: []             // [{ kind, x, y, v, who }], never more than MAX_PARTICLES
     }
   }
 
@@ -494,7 +504,7 @@
   function newVisitor(runId, slot, label) {
     return { runId, slot, label, mode: 'stay', leaving: false, x: 0, y: 0, dir: 'down', pose: 'idle', frame: 0,
              path: null, i: 0, p: 0, cheerUntil: 0, puffUntil: 0, puff: null, state: 'working',
-             bubble: null, alert: false }
+             bubble: null, alert: false, tooling: false, phase: null, tweak: null, thought: null }
   }
 
   function applyEffect(scene, effect, reduced, assets) {
@@ -596,7 +606,8 @@
   }
 
   function newMember(key, atDesk) {
-    const member = { x: 0, y: 0, dir: 'down', path: null, i: 0, p: 0, at: atDesk ? 'desk' : 'table', lean: atDesk ? 0 : 1 }
+    const member = { x: 0, y: 0, dir: 'down', path: null, i: 0, p: 0, at: atDesk ? 'desk' : 'table', lean: atDesk ? 0 : 1,
+                     idleSince: null, was: null, back: false, tool: '', ahaAt: null }
     place(member, atDesk ? layout.stations[key].seat : layout.table.sides[key].tile)
     return member
   }
@@ -639,6 +650,7 @@
 
   function deriveActors(scene, demand, reduced, assets) {
     const actors = {}
+    const waiting = new Set(Object.values(scene.parents))
     for (const key of Object.keys(demand)) {
       const { a, index, count, shown } = demand[key]
       const member = scene.crew[key]
@@ -680,7 +692,10 @@
         helper: atDesk && count >= 2,
         helperFrame: frozen ? 0 : frameAt(assets, 'visitor', 'sit', 'down', scene.t + offset, sitting ? 'sit' : pose),
         alert: Boolean(a.alert),
-        puff: puffEnd > scene.t ? 1 - (puffEnd - scene.t) / PUFF_MS : null
+        puff: puffEnd > scene.t ? 1 - (puffEnd - scene.t) / PUFF_MS : null,
+        // What the work at the desk looks like, and the whimsy drawn with it (filled in later).
+        phase: sitting ? workPhase(shown, a.bubble, waiting.has(key)) : null,
+        gag: null, tweak: null, thought: null
       }
     }
     for (const key of Object.keys(scene.cheer)) if (scene.cheer[key] <= scene.t) delete scene.cheer[key]
@@ -869,6 +884,7 @@
       visitor.state = v.state === 'handed' ? 'handed' : 'working'
       const tool = v.tool && typeof v.tool === 'object' ? v.tool : null
       visitor.bubble = bubbleLine(tool && { tool: str(tool.short) || str(tool.name), detail: tool.detail }, visitor.state)
+      visitor.tooling = Boolean(tool && (str(tool.short) || str(tool.name)))
       visitor.alert = Boolean(v.alert)
     }
     // Gone from the snapshot with no 'leave' effect to play: remove without a walk.
@@ -927,10 +943,565 @@
     scene.gateOpen = kasey.x !== layout.table.home[0] * TILE || kasey.y !== layout.table.home[1] * TILE
   }
 
+  // ---- Whimsy ----
+  //
+  // Small bits of life: a gag now and then for whoever stands about with nothing to do, and a
+  // livelier desk for whoever is working. WHAT plays and WHEN is decided here, from the scene
+  // time and the performer's name alone (hashed, never random), so a given moment always looks
+  // the same and can be tested. The renderer draws `gag`, `tweak`, `thought`, `scene.pets` and
+  // `scene.particles` and decides nothing. With reduced motion or in a calm room (the page's
+  // `?calm=1`) none of it happens and the scene is exactly what it was before whimsy existed.
+
+  const GAG_SLOT_MS = 3000      // every gag starts and ends inside one slot of this length
+  const GAG_CYCLE = 13          // slots: each performer is down for one gag per cycle (39 s) ...
+  const GAG_SPREAD = 7          // ... in one of its first seven slots, so 21 to 57 s apart
+  const MAX_GAGS = 2            // gags in one slot, so never more than two at once
+  const MAX_PARTICLES = 60
+  const WAVE_MS = 1200
+  const AHA_MS = 600            // the sparkle when a tool finishes ...
+  const AHA_REST_MS = 2500      // ... which then keeps quiet this long
+  const CONFETTI = 14
+
+  // How long each gag lasts: 1 to 3 seconds.
+  const gagMs = {
+    hop: 1000, stretch: 1800, look: 1600, spin: 1600, nod: 3000, tap: 2000,
+    wrench: 2400, tinker: 1800, scribble: 2400, toss: 1500, polish: 2600, pageflip: 2400,
+    orbit: 3000, constellation: 2800, flick: 1800, stroke: 2200, beat: 2800, conduct: 2400,
+    blink: 2000, steam: 1800, boot: 1500, clipboard: 2200, survey: 2400,
+    ear: 1200, purr: 3000, wag: 2400, perk: 1800, snooze: 3000
+  }
+  // Who can do what. The first and third of each list are that character's own; the rest are
+  // shared. Every list has at least three, which `pick` relies on.
+  const repertoire = {
+    kasey: ['clipboard', 'stretch', 'survey'],
+    builder: ['wrench', 'hop', 'tinker', 'look', 'tap'],
+    writer: ['scribble', 'look', 'toss', 'nod', 'stretch'],
+    researcher: ['polish', 'tap', 'pageflip', 'look', 'nod'],
+    'deep-researcher': ['orbit', 'look', 'constellation', 'spin', 'nod'],
+    artist: ['flick', 'spin', 'stroke', 'hop', 'look'],
+    composer: ['beat', 'look', 'conduct', 'hop', 'tap'],
+    codex: ['blink', 'spin', 'steam', 'look', 'boot'],
+    cat: ['ear', 'stretch', 'purr'],
+    dog: ['wag', 'perk', 'snooze']
+  }
+  const performers = Object.keys(repertoire)
+  // Round the table, side by side. The composer and Codex are neighbours across the gate.
+  const ring = ['builder', 'writer', 'researcher', 'deep-researcher', 'codex', 'composer', 'artist']
+  const turnOrder = ['down', 'left', 'up', 'right']
+
+  function fnv(text) {
+    let h = 0x811c9dc5
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
+    return h >>> 0
+  }
+  // A well-stirred 32-bit number from up to three whole numbers.
+  function mix(a, b = 0, c = 0) {
+    let h = (a ^ Math.imul(b + 0x9e3779b9, 0x85ebca6b) ^ Math.imul(c + 0x7f4a7c15, 0xc2b2ae35)) | 0
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b)
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
+    return (h ^ (h >>> 16)) >>> 0
+  }
+  const gcd = (a, b) => b ? gcd(b, a % b) : a
+  const seeds = {}
+  for (const who of performers.concat('visitor')) seeds[who] = fnv('whimsy:' + who)
+
+  // Which of its gags a performer plays in its cycle `k`: each one once before any comes round
+  // again, in an order that changes from round to round and never plays one twice running.
+  function pick(who, k) {
+    const list = repertoire[who], n = list.length
+    const round = Math.floor(k / n)
+    let i = k - round * n
+    const order = r => {
+      const h = mix(seeds[who], r, 1)
+      // A stride with no factor in common with n visits every gag once.
+      let stride = 1 + (h >>> 8) % (n - 1)
+      while (gcd(stride, n) !== 1) stride--
+      return [h % n, stride]
+    }
+    const [first, stride] = order(round)
+    if (i < 2 && round > 0) {
+      // If this round would open with the gag the last one closed on, its first two swap places.
+      const [was, step] = order(round - 1)
+      if ((was + (n - 1) * step) % n === first) i = 1 - i
+    }
+    return list[(first + i * stride) % n]
+  }
+
+  // The gag `who` is down for in this slot, before the cap: { who, name, start, ms } or null.
+  function candidate(who, slot) {
+    const seed = seeds[who]
+    const turn = slot + seed % GAG_CYCLE
+    const k = Math.floor(turn / GAG_CYCLE)
+    if (turn % GAG_CYCLE !== mix(seed, k, 2) % GAG_SPREAD) return null
+    const name = pick(who, k), ms = gagMs[name]
+    // It starts a little way into its slot, so that two in one slot do not move as one.
+    const late = mix(seed, k, 3) % (Math.floor((GAG_SLOT_MS - ms) / 100) + 1) * 100
+    return { who, name, start: slot * GAG_SLOT_MS + late, ms }
+  }
+
+  // The gags playing at scene time `t`: [{ who, name, start, ms, at }], never more than MAX_GAGS.
+  // Should more performers be down for one slot, the ones the slot's own draw favours play.
+  function gagsAt(t) {
+    if (!Number.isFinite(t) || t < 0) return []
+    const slot = Math.floor(t / GAG_SLOT_MS)
+    let list = []
+    for (const who of performers) {
+      const gag = candidate(who, slot)
+      if (gag) list.push(gag)
+    }
+    if (list.length > MAX_GAGS) {
+      list = list.sort((a, b) => mix(seeds[a.who], slot, 4) - mix(seeds[b.who], slot, 4)).slice(0, MAX_GAGS)
+    }
+    return list.filter(gag => t >= gag.start && t < gag.start + gag.ms).map(gag => Object.assign(gag, { at: t - gag.start }))
+  }
+  const gagFor = (who, t) => gagsAt(t).find(gag => gag.who === who) || null
+
+  // What someone with a run open is doing, from the snapshot alone: 'handed' (the paper is on
+  // the desk, not started), 'tool' (a tool is in flight), 'waiting' (no tool, and a run this
+  // one handed on is still open) or 'thinking' (no tool). null for idle and for lost.
+  function workPhase(status, bubble, waiting) {
+    if (status === 'handed') return 'handed'
+    if (status !== 'working') return null
+    return str(bubble && bubble.tool) ? 'tool' : waiting ? 'waiting' : 'thinking'
+  }
+
+  // A run one crew member hands to another arrives as a handoff effect naming that member as
+  // `from`. The ring of effects forgets, so the scene remembers for as long as the run is open.
+  function trackParents(scene, snap) {
+    const open = new Set()
+    for (const a of arr(snap.actors)) for (const run of arr(a && a.runs)) if (run && str(run.id)) open.add(run.id)
+    for (const v of arr(snap.visitors)) if (v && str(v.runId)) open.add(v.runId)
+    for (const e of arr(snap.effects)) {
+      if (e && e.t === 'handoff' && isCrew(e.from) && open.has(e.runId)) scene.parents[e.runId] = e.from
+    }
+    for (const id of Object.keys(scene.parents)) if (!open.has(id)) delete scene.parents[id]
+  }
+
+  // Is the page asked to be a still room? `search` is `location.search`.
+  //
+  // `?calm=1` switches every bit of whimsy off (idle gags, particles, thought bubbles, the pets'
+  // little movements) for people who leave the cottage open all day and want it quiet. Walking,
+  // handoffs and the celebration hop stay. The system's reduced-motion setting does the same
+  // and stops the walking too.
+  function calmRoom(search) {
+    try {
+      return new URLSearchParams(str(search)).get('calm') === '1'
+    } catch {
+      return false
+    }
+  }
+
+  const arc = u => Math.sin(Math.PI * Math.max(0, Math.min(1, u)))      // 0 up to 1 and back, over u 0 to 1
+  const tri = (t, period) => 1 - Math.abs(2 * (t % period) / period - 1) // the same, over and over
+
+  // One mote every `every` ms, each alive for `life` ms, none begun after number `last`:
+  // calls `each(number, age)` for the live ones.
+  function stream(t, every, life, last, each) {
+    if (t < 0) return
+    const newest = Math.floor(t / every)
+    for (let j = last == null ? newest : Math.min(newest, last); j >= 0; j--) {
+      const age = t - j * every
+      if (age >= life) break
+      each(j, age)
+    }
+  }
+
+  // Motes are whole logical pixels. `kind` names a tiny drawing in the renderer, `v` picks its
+  // variant (a size, a colour, a frame) and `who` whose colours to use. Past the cap, none is added.
+  function mote(scene, kind, x, y, v, who) {
+    if (scene.particles.length >= MAX_PARTICLES) return
+    scene.particles.push({ kind, x: Math.round(x), y: Math.round(y), v: v | 0, who })
+  }
+  const twinkle = age => [0, 1, 2, 1][Math.max(0, Math.min(3, Math.floor(age / 150)))]
+
+  // Which way `key` turns to look at `other` across the table: never the way it faces already.
+  function toward(key, other) {
+    const mine = layout.table.sides[key], theirs = layout.table.sides[other].tile
+    const dx = theirs[0] - mine.tile[0], dy = theirs[1] - mine.tile[1]
+    const across = dx < 0 ? 'left' : 'right', along = dy < 0 ? 'up' : 'down'
+    const first = Math.abs(dx) >= Math.abs(dy) ? across : along
+    return first !== mine.dir ? first : first === across ? along : across
+  }
+  const neighbours = key => {
+    const i = ring.indexOf(key)
+    return [ring[(i + 1) % ring.length], ring[(i + ring.length - 1) % ring.length]]
+  }
+
+  const constellation = [[-3, 3], [3, -3], [11, -5], [17, 0]]
+
+  // One moment of an idle gag. `X`, `Y` is the top left of the performer's 16 by 24 cell,
+  // `facing` the way it stands. Fills in `tweak` and adds motes.
+  function playGag(scene, gag, X, Y, facing, tweak) {
+    const { who, name, at, ms } = gag
+    const seed = seeds[who]
+    const put = (kind, dx, dy, v) => mote(scene, kind, X + dx, Y + dy, v, who)
+    switch (name) {
+      // ---- Shared ----
+      case 'hop':                 // crouch, spring, land
+        if (at < 150 || (at >= 700 && at < 850)) tweak.squash = -1
+        else if (at < 700) {
+          tweak.lift = Math.round(4 * arc((at - 150) / 550))
+          if (at < 330) tweak.squash = 1
+        }
+        break
+      case 'stretch':             // up on the toes, hold, and sag back
+        tweak.squash = at < 300 ? 1 : at < 1300 ? 2 : at < 1500 ? 1 : at < 1700 ? -1 : 0
+        break
+      case 'look':                // a glance at a neighbour
+        if (at < ms - 300) tweak.dir = gag.toward
+        break
+      case 'spin':                // slowly all the way round
+        if (at < 1400) tweak.dir = turnOrder[(turnOrder.indexOf(facing) + 1 + Math.floor(at / 350)) % 4]
+        break
+      case 'nod':                 // nods off, z z z, and starts awake
+        if (at < 2200) {
+          if (at >= 400) tweak.squash = -1
+          stream(at - 400, 700, 1400, 1, (j, age) => put('z', 11 + age / 230 + j % 2, 1 - age / 140, age < 500 ? 0 : 1))
+        } else if (at < 2700) {
+          if (at < 2400) tweak.lift = 2
+          put('bang', 7, -7)
+        }
+        break
+      case 'tap':                 // a foot tapping
+        if (Math.floor(at / 300) % 2 === 0) put('tap', 12, 21)
+        break
+      // ---- Builder ----
+      case 'wrench':              // tosses a wrench, which turns in the air, and catches it
+        if (at < 2000) put('wrench', 17, 11 - 9 * arc(at / 2000), Math.floor(at / 350) % 4)
+        else put('star', 19, 13, twinkle(at - 2000))
+        break
+      case 'tinker':              // sparks off the tool belt
+        stream(at, 250, 600, 4, (j, age) => {
+          const side = j % 2 ? 1 : -1
+          put('spark', 8 + side * (3 + age / 90), 15 - (5 + mix(seed, j, 5) % 3) * arc(age / 600), j % 2)
+        })
+        break
+      // ---- Writer ----
+      case 'scribble': {          // three lines on a pad, a pencil running along each
+        put('pad', -12, 8)
+        const line = Math.min(2, Math.floor(at / 600))
+        for (let i = 0; i <= line; i++) {
+          const writing = i === line && at < 1800
+          const w = writing ? 1 + Math.min(4, Math.floor((at - i * 600) / 120)) : 5
+          put('dash', -10, 10 + i * 2, w)
+          if (writing) put('pencil', -10 + w, 9 + i * 2)
+        }
+        break
+      }
+      case 'toss':                // a crumpled page, over the shoulder
+        if (at < 900) put('ball', 13 + 16 * at / 900, 13 - 11 * arc(at / 900) + at / 100)
+        else if (at < 1200) put('ball', 29 + (at - 900) / 100, 22 - 3 * arc((at - 900) / 300))
+        else put('ball', 32, 22)
+        break
+      // ---- Researcher ----
+      case 'polish':              // a cloth over the glasses, then a glint
+        if (at < 1800) put('cloth', 4 + 5 * tri(at, 700), 9)
+        else put('star', 5, 9, twinkle((at - 1800) * 0.75))
+        break
+      case 'pageflip':            // leafs through a pocket book
+        put('book', -10, 12, Math.floor(at / 400) % 3)
+        break
+      // ---- Deep researcher ----
+      case 'orbit':               // a star and its tail, once round the head
+        for (let i = 0; i < 2; i++) {
+          const turn = 2 * Math.PI * at / ms - i * 0.7, cos = Math.cos(turn), sin = Math.sin(turn)
+          // Out of sight while it passes behind the head.
+          if (sin >= 0 || Math.abs(cos) >= 0.7) put('star', 8 + 11 * cos, 7 + 4 * sin, 1 - i)
+        }
+        break
+      case 'constellation': {     // four stars come out one by one and join up
+        const fading = at >= 2500
+        constellation.forEach(([dx, dy], i) => {
+          if (at < i * 400) return
+          put('star', dx, dy, at - i * 400 < 200 || fading ? 0 : 1)
+          const next = constellation[i + 1]
+          if (next && !fading && at >= 1700 + i * 150) put('star', (dx + next[0]) / 2, (dy + next[1]) / 2, 0)
+        })
+        break
+      }
+      // ---- Artist ----
+      case 'flick':               // paint flicked off the brush, which lands and stays a moment
+        for (let j = 0; j < 5 && at < 1650; j++) {
+          const age = at - j * 130
+          if (age < 0) continue
+          const u = Math.min(1, age / 500)
+          put('blob', 2 - (7 + 3 * j) * u, 14 + (7 - j % 2) * u - 7 * arc(u), j % 4)
+        }
+        break
+      case 'stroke':              // three bands of colour painted on the air
+        for (let i = 0; i < 7 && i * 110 <= at && at < 1900; i++) {
+          const top = 2 - Math.round(3 * arc(i / 6))
+          for (let band = 0; band < 3; band++) put('dot', 15 + i, top + band, band)
+        }
+        break
+      // ---- Composer ----
+      case 'beat':                // knees to the beat, notes drifting off
+        if (at < 2450 && Math.floor(at / 350) % 2 === 0) tweak.squash = -1
+        stream(at - 200, 700, 1200, 2, (j, age) =>
+          put('note', 13 + age / 150 + j % 2 * 2, 3 - age / 120 + Math.sin(age / 200), j % 2))
+        break
+      case 'conduct':             // a baton, and the note it draws out
+        put('baton', 13, 9, [0, 1, 2, 1][Math.floor(at / 350) % 4])
+        if (at >= 1050 && at < 2250) put('note', 18 + (at - 1050) / 200, 5 - (at - 1050) / 130, 0)
+        break
+      // ---- Codex ----
+      case 'blink':               // the antenna lights up and sends
+        if (Math.floor(at / 400) % 2 === 0) {
+          put('light', 8, 2)
+          if (at >= 800) {
+            put('signal', 5, 1, 0)
+            put('signal', 11, 1, 1)
+          }
+        }
+        break
+      case 'steam':               // lets off a little steam
+        stream(at, 300, 900, 2, (j, age) => {
+          const side = j % 2 ? 1 : -1
+          put('steam', (side < 0 ? 1 : 14) + side * age / 300, 9 - age / 110, Math.min(2, Math.floor(age / 300)))
+        })
+        break
+      case 'boot':                // a line of light runs down it, then the antenna comes on
+        if (at < 1200) tweak.scan = Math.floor(at / 50)
+        else put('light', 8, 2)
+        break
+      // ---- Kasey ----
+      case 'clipboard':           // ticks three things off
+        stream(at, 600, 800, 2, (j, age) => put('tick', 13 + j % 2, 14 - age / 160))
+        break
+      case 'survey':              // looks round the table
+        if (at < 1800) tweak.dir = ['left', 'up', 'right'][Math.floor(at / 600)]
+        break
+      // ---- Two neighbours, as one comes back from a desk ----
+      case 'wave': {
+        tweak.dir = gag.toward
+        const hop = at >= 200 && at < 500 ? at - 200 : at >= 600 && at < 900 ? at - 600 : -1
+        if (hop >= 0) tweak.lift = Math.round(2 * arc(hop / 300))
+        const right = gag.toward === 'right' || (gag.toward !== 'left' && gag.right)
+        put('wave', right ? 16 : -3, 4, Math.floor(at / 300) % 2 + (right ? 2 : 0))
+        break
+      }
+    }
+  }
+
+  // The cat's and the dog's gags: a flag for the renderer, or motes.
+  function playPet(scene, gag) {
+    const { who, name, at } = gag
+    const { cat, dog } = scene.pets
+    const z = (x, y) => stream(at, 800, 1400, 1, (j, age) => mote(scene, 'z', x + age / 250 + j % 2, y - age / 160, age < 500 ? 0 : 1, who))
+    switch (name) {
+      case 'ear': cat.ear = at < 250 || (at >= 500 && at < 750); break         // flicks an ear, twice
+      case 'stretch': cat.tall = at >= 300 && at < 1500; break                  // arches its back
+      case 'purr': z(layout.cat.x + 8, layout.cat.y - 6); break
+      case 'wag': dog.wag = Math.floor(at / 350) % 2 === 0; break
+      case 'perk': dog.up = at >= 200 && at < 1600; break                       // lifts its head
+      case 'snooze': z(layout.optional.dog.x + 16, layout.optional.dog.y - 3); break
+    }
+  }
+
+  // The desk of someone using a tool: a gentle bob in time with the sit frames, and a few motes
+  // of the trade. They stay beside and below the speech bubble, never over it.
+  function playWork(scene, who, t, X, Y, tweak) {
+    const seed = own(seeds, who) ? seeds[who] : seeds.visitor
+    const put = (kind, dx, dy, v) => mote(scene, kind, X + dx, Y + dy, v, who)
+    if (Math.floor(t / (frameMs.sit * 2)) % 2) tweak.squash = -1
+    const hands = (kind, every, life, v) => stream(t, every, life, null, (j, age) => {
+      const side = j % 2 ? 1 : -1
+      put(kind, 8 + side * (5 + age / 90), 15 - (4 + mix(seed, j, 5) % 3) * arc(age / life), v(j, age))
+    })
+    switch (who) {
+      // Sparks off the keys, each flaring half way.
+      case 'builder': hands('star', 400, 600, (j, age) => age >= 200 && age < 400 ? 1 : 0); break
+      case 'writer': hands('fleck', 420, 640, j => mix(seed, j, 6) % 2); break // flecks of ink
+      case 'researcher':                                                        // a page turning off the pile
+        stream(t, 1200, 900, null, (j, age) => put('page', 26 + age / 90, 2 - 5 * arc(age / 900) + age / 150, Math.min(2, Math.floor(age / 300))))
+        break
+      case 'deep-researcher':                                                   // stars over the chart and the globe
+        stream(t, 450, 1350, null, (j, age) => {
+          const r = mix(seed, j, 7)
+          put('star', j % 2 ? -15 + r % 11 : 19 + r % 12, -1 + (r >>> 8) % 7, age < 300 || age >= 1050 ? 0 : 1)
+        })
+        break
+      case 'artist':                                                            // dabs of colour on the easel
+        stream(t, 500, 2400, null, (j, age) => {
+          const r = mix(seed, j, 7)
+          put('blob', 19 + r % 11, -1 + (r >>> 8) % 7, j % 4)
+        })
+        break
+      case 'composer':                                                          // notes off the keyboard
+        stream(t, 800, 1600, null, (j, age) => put('note', 37 + age / 130, 1 - age / 300 + Math.sin(age / 250), j % 2))
+        break
+      case 'codex':                                                             // lines of code scrolling by
+        stream(t, 340, 1360, null, (j, age) => {
+          const r = mix(seed, j, 7)
+          put('glyph', -8 + r % 3, 14 - age / 100, 1 + (r >>> 4) % 3)
+        })
+        break
+      default: hands('fleck', 500, 700, j => j % 2)
+    }
+  }
+
+  // Confetti for a finished run, `age` ms into the hop: up from the head, out and down.
+  function confetti(scene, who, age, salt, X, Y) {
+    const seed = own(seeds, who) ? seeds[who] : seeds.visitor
+    for (let i = 0; i < CONFETTI; i++) {
+      const u = (age - i % 3 * 60) / 1000
+      if (u < 0 || u > 1.1) continue
+      const r = mix(seed, i, salt)
+      const reach = r % 23 - 11, height = 9 + (r >>> 8) % 8
+      mote(scene, 'confetti', X + 8 + reach * u, Y + 2 - height * 4 * u * (1 - u) + 14 * u * u,
+           i % 3 + 3 * (Math.floor(age / 350 + i) % 2), who)
+    }
+  }
+
+  const newTweak = () => ({ lift: 0, squash: 0, scan: null, dir: null, pose: null, frame: null })
+
+  // Works out everything whimsical for this moment. Runs last, over a scene that is otherwise
+  // complete, and changes none of what the rest of the model decided.
+  function whimsy(scene, demand, off, assets) {
+    const t = scene.t, kasey = scene.kasey
+    scene.particles = []
+    scene.pets = { cat: { ear: false, tall: false }, dog: { wag: false, up: false, until: off ? 0 : scene.pets.dog.until } }
+    kasey.gag = null
+    kasey.tweak = null
+    for (const visitor of scene.visitors) {
+      const seated = visitor.mode === 'stay' && visitor.pose === 'sit'
+      visitor.phase = seated ? workPhase(visitor.state, { tool: visitor.tooling ? 'x' : '' }, false) : null
+      visitor.tweak = null
+      visitor.thought = null
+    }
+    if (off) {
+      kasey.idleSince = null
+      scene.greet = null
+      for (const key of Object.keys(demand)) Object.assign(scene.crew[key], { idleSince: null, was: null, back: false, ahaAt: null })
+      return
+    }
+
+    // Who has nothing to do, and since when. A gag only plays for someone who was already
+    // standing idle when it began: nobody walks into the middle of one.
+    const arrived = []
+    for (const key of Object.keys(demand)) {
+      const member = scene.crew[key], actor = scene.actors[key]
+      if (member.was === 'toTable' && actor.where === 'table') member.back = true
+      else if (actor.where !== 'table') member.back = false
+      member.was = actor.where
+      const free = actor.where === 'table' && !actor.moving && actor.status === 'idle' && !actor.alert &&
+        actor.pose !== 'celebrate' && actor.puff == null && member.lean === 1 && !scene.pending[key]
+      if (!free) member.idleSince = null
+      else if (member.idleSince == null) {
+        member.idleSince = t
+        if (member.back) arrived.push(key)
+        member.back = false
+      }
+    }
+    const kaseyFree = !kasey.job && !kasey.queue.length && !kasey.path && atHome(kasey) && !kasey.alert
+    if (!kaseyFree) kasey.idleSince = null
+    else if (kasey.idleSince == null) kasey.idleSince = t
+    const since = who => who === 'kasey' ? kasey.idleSince : who === 'cat' ? 0
+      : who === 'dog' ? (assets?.tiles?.frames?.dog ? 0 : null) : own(scene.crew, who) ? scene.crew[who].idleSince : null
+
+    // The scheduled gags, less any that would run into a wave.
+    let greet = scene.greet
+    if (greet && t >= greet.until + GAG_SLOT_MS) greet = scene.greet = null
+    const playing = gagsAt(t).filter(gag => {
+      if (greet && gag.start < greet.until && gag.start + gag.ms > greet.t0) return false
+      const idle = since(gag.who)
+      return idle != null && idle <= gag.start
+    })
+    // Back at the table from a desk: a wave with a neighbour, if the room is otherwise still.
+    if (!greet && !playing.length) {
+      for (const key of arrived) {
+        const mate = neighbours(key).find(other => own(scene.crew, other) && scene.crew[other].idleSince != null)
+        if (!mate) continue
+        greet = scene.greet = { a: key, b: mate, t0: t, until: t + WAVE_MS }
+        break
+      }
+    }
+    if (greet && t < greet.until) {
+      if (since(greet.a) == null || since(greet.b) == null) greet.until = t
+      else {
+        const wave = (who, other) => ({ who, name: 'wave', start: greet.t0, ms: WAVE_MS, at: t - greet.t0,
+                                         toward: toward(who, other), right: ring.indexOf(who) < ring.indexOf(other) })
+        playing.push(wave(greet.a, greet.b), wave(greet.b, greet.a))
+      }
+    }
+
+    for (const gag of playing) {
+      const { who, name, at, ms } = gag
+      if (who === 'cat' || who === 'dog') {
+        playPet(scene, gag)
+        continue
+      }
+      const actor = who === 'kasey' ? kasey : scene.actors[who]
+      const facing = actor.dir
+      if (name === 'look') gag.toward = toward(who, neighbours(who)[mix(seeds[who], gag.start, 9) % 2])
+      const tweak = newTweak()
+      playGag(scene, gag, Math.round(actor.x), Math.round(actor.y) - 13, facing, tweak)
+      if (tweak.dir) Object.assign(tweak, standing(assets, who, tweak.dir, t, false))
+      actor.gag = { name, at, ms }
+      actor.tweak = tweak
+    }
+
+    // The dog looks up and wags while anyone walks past it.
+    const dog = layout.optional.dog, pet = scene.pets.dog
+    if (assets?.tiles?.frames?.dog) {
+      const passing = walker => Math.abs(walker.x + 8 - dog.x - 12) <= 40 && Math.abs(walker.y + 8 - dog.y - 9) <= 30
+      if ((kasey.moving && passing(kasey)) || scene.visitors.some(v => v.path && passing(v)) ||
+          Object.values(scene.actors).some(actor => actor.moving && passing(actor))) pet.until = t + 700
+      if (t < pet.until) {
+        pet.up = true
+        pet.wag = Math.floor(t / 350) % 2 === 0
+      }
+    }
+
+    // At the desks.
+    for (const key of Object.keys(demand)) {
+      const member = scene.crew[key], actor = scene.actors[key], { a, index } = demand[key]
+      const X = Math.round(actor.x), Y = Math.round(actor.y) - (actor.pose === 'sit' ? 15 : 13)
+      const tool = actor.phase === 'tool' ? str(a.bubble.tool) + ' ' + str(a.bubble.detail) : ''
+      // A tool has just finished: a sparkle, unless one has only just played.
+      if (member.tool && tool !== member.tool && actor.phase && (member.ahaAt == null || t - member.ahaAt >= AHA_REST_MS)) member.ahaAt = t
+      member.tool = tool
+      if (actor.phase && member.ahaAt != null && t - member.ahaAt < AHA_MS) mote(scene, 'star', X - 3, Y + 6, twinkle(t - member.ahaAt), key)
+      const time = t + index * 90
+      if (actor.phase === 'thinking' || actor.phase === 'waiting') {
+        // Hands off the keys: three dots come and go, or an hourglass runs.
+        actor.tweak = Object.assign(newTweak(), { frame: 0 })
+        actor.thought = actor.phase === 'thinking' ? { kind: 'think', step: Math.floor(time / 450) % 4 }
+                                                   : { kind: 'wait', step: Math.floor(time / 700) % 3 }
+      }
+      // Codex reports no tools of its own, so its code scrolls by whenever it is not waiting.
+      if (actor.phase === 'tool' || (key === 'codex' && actor.phase === 'thinking')) {
+        actor.tweak = newTweak()
+        playWork(scene, key, time, X, Y, actor.tweak)
+      }
+    }
+    for (const visitor of scene.visitors) {
+      const X = Math.round(visitor.x), Y = Math.round(visitor.y) - 15
+      if (visitor.phase === 'tool') {
+        visitor.tweak = newTweak()
+        playWork(scene, 'visitor', t, X, Y, visitor.tweak)
+      } else if (visitor.phase === 'thinking') {
+        visitor.tweak = Object.assign(newTweak(), { frame: 0 })
+        visitor.thought = { kind: 'think', step: Math.floor(t / 450) % 4 }
+      }
+    }
+
+    // A finished run: confetti while the hop lasts.
+    for (const key of Object.keys(scene.cheer)) {
+      const actor = scene.actors[key]
+      if (actor) confetti(scene, key, CELEBRATE_MS - (scene.cheer[key] - t), scene.cheer[key] | 0, Math.round(actor.x), Math.round(actor.y) - 13)
+    }
+    for (const visitor of scene.visitors) {
+      if (visitor.cheerUntil > t) {
+        confetti(scene, 'visitor', CELEBRATE_MS - (visitor.cheerUntil - t), visitor.cheerUntil | 0, Math.round(visitor.x), Math.round(visitor.y) - 13)
+      }
+    }
+  }
+
   // prev: the scene returned by the last call (null the first time). snapshot: the latest
   // section 5 snapshot. effects: effects to start now (from effectsCursor). dt: ms since the
-  // last call. Returns a new scene; `prev` is not changed.
-  function advance(prev, snapshot, effects, dt, reducedMotion, assets) {
+  // last call. calm: no whimsy (see `calmRoom`). Returns a new scene; `prev` is not changed.
+  function advance(prev, snapshot, effects, dt, reducedMotion, assets, calm) {
     const scene = prev ? clone(prev) : initialScene()
     const snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
     const reduced = Boolean(reducedMotion)
@@ -951,8 +1522,10 @@
     // Kasey may just have handed a paper over: what each crew member shows is worked out after him.
     const demand = crewDemand(scene, snap)
     stepCrew(scene, demand, elapsed, reduced, assets)
+    trackParents(scene, snap)
     deriveActors(scene, demand, reduced, assets)
     deriveKasey(scene, snap, reduced, assets)
+    whimsy(scene, demand, reduced || Boolean(calm), assets)
     if (scene.kasey.path || scene.visitors.some(v => v.path) || Object.values(scene.actors).some(a => a.moving)) {
       sound(scene, 'footstep')
     }
@@ -964,6 +1537,8 @@
     TILE, COLS, ROWS, WIDTH, HEIGHT, EFFECT_TTL_MS, SPEED, GIVE_MS, CELEBRATE_MS, PUFF_MS, STEP_MS, MAX_WAITING,
     BUBBLE_CHARS, VISIBLE_SLOTS, layout, roomSize, characterPosition, chairPositions, frameAt, standFrame,
     effectsCursor, advance, initialScene, findPath, isBlocked, standTile, anchor, bubbleLine, kaseyBubble, truncate,
-    isCrew, textWidth, boardLetters, boardSlates, boardLayout
+    isCrew, textWidth, boardLetters, boardSlates, boardLayout,
+    GAG_SLOT_MS, MAX_GAGS, MAX_PARTICLES, AHA_MS, AHA_REST_MS, WAVE_MS, gagMs, repertoire, gagsAt, gagFor,
+    workPhase, calmRoom
   }
 })

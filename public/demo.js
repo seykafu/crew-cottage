@@ -43,7 +43,8 @@
       s.status = 'busy'
     }
 
-    function handoff(actor, label, title, sid) {
+    // `from` is who hands the work over: Kasey, or a crew member passing part of its own run on.
+    function handoff(actor, label, title, sid, from = 'kasey') {
       const run = {
         id: 'r' + next.run++, kind: actor === 'visitor' ? 'visitor' : actor === 'codex' ? 'codex' : 'agent',
         actor, label, title, sid, project: session(sid).project, state: actor === 'codex' ? 'working' : 'handed',
@@ -57,9 +58,9 @@
         say('visitor', actor, run, label + ' dropped in')
       }
       runs.push(run)
-      const handed = effect({ t: 'handoff', runId: run.id, from: 'kasey', to: actor, slot: run.slot })
-      effect({ t: 'footstep', who: 'kasey', cause: handed.id })
-      say('handoff', actor, run, 'Kasey handed "' + title + '" to ' + label)
+      const handed = effect({ t: 'handoff', runId: run.id, from, to: actor, slot: run.slot })
+      if (from === 'kasey') effect({ t: 'footstep', who: 'kasey', cause: handed.id })
+      say('handoff', actor, run, (from === 'kasey' ? 'Kasey' : from) + ' handed "' + title + '" to ' + label)
       return run
     }
 
@@ -166,7 +167,12 @@
     // the table and the walk to a desk; a second agent in parallel; Kasey leaving through the
     // gate to visit a desk; a finish, the hop and the walk back; a visitor met at the gate;
     // an alert; a lost run and a failure.
-    let writer, first, second, astra, sol, temp
+    //
+    // It also shows each way of working at a desk: a tool in flight (most of the time), thinking
+    // between two tools (the writer at 10 s, the researcher at 36 s) and waiting on a run handed
+    // on to someone else (the researcher from 27 s, while the deep researcher reads for it).
+    // Whoever stays at the table meanwhile plays the idle gags that fall in the loop.
+    let writer, first, second, deep, astra, sol, temp
     at(0, () => prompt('s1', 'crew-cottage'))
     at(2, () => { session('s1').tool = { name: 'Read', short: 'Read', detail: 'DESIGN.md' } })
     at(3, () => {
@@ -176,6 +182,7 @@
     at(6, () => tool(writer, 'Read', 'README.md'))
     at(8, () => tool(writer, 'Edit', 'README.md'))
     at(9, () => { first = handoff('researcher', 'Researcher', 'Compare SSE reconnect options', 's1') })
+    at(10, () => tool(writer, null))
     // The researcher is at the desk by now, so Kasey takes the second paper there himself.
     at(12, () => {
       tool(writer, 'Write', 'CHANGELOG.md')
@@ -189,7 +196,15 @@
       '- Documented `npm run hooks` and `npm run unhooks`\n- Linked docs/DESIGN.md\n\nNothing else changed.'))
     at(24, () => prompt('s2', 'garden-notes'))
     at(25, () => { sol = handoff('codex', 'Sol', 'fixture-redactor', 's2') })
+    // The researcher passes some reading on and waits for it, with no tool of its own in flight.
+    at(27, () => {
+      tool(first, null)
+      tool(second, null)
+      deep = handoff('deep-researcher', 'Deep Researcher', 'Read the EventSource spec', 's1', 'researcher')
+    })
+    at(29, () => tool(deep, 'WebFetch', 'html.spec.whatwg.org'))
     at(31, () => { temp = handoff('visitor', 'Explore', 'Find every drawSprite call', 's1') })
+    at(36, () => finish(deep, true, 'The spec leaves the reconnection time to the server: `retry:` sets it, in milliseconds.'))
     at(38, () => tool(temp, 'Grep', 'drawSprite'))
     at(40, () => alertKasey('s1', 'Claude needs your permission to use Bash'))
     at(42, () => tool(first, 'Read', 'notes.md'))

@@ -2,7 +2,7 @@ import { createPanel } from './panel.js'
 
 // The animation model and the demo script are classic scripts loaded before this module.
 const { layout, characterPosition, chairPositions, frameAt, standFrame, advance, effectsCursor, truncate, roomSize,
-        isCrew, textWidth, boardSlates, boardLayout, TILE, WIDTH: W, HEIGHT: H } = globalThis.CrewAnim
+        isCrew, textWidth, boardSlates, boardLayout, calmRoom, TILE, WIDTH: W, HEIGHT: H } = globalThis.CrewAnim
 export { layout }
 
 const canvas = document.querySelector('main > canvas')
@@ -16,6 +16,11 @@ const preview = new URLSearchParams(location.search).get('hour')
 const hour = () => /^(?:[01]?\d|2[0-3])$/.test(preview) ? Number(preview) : Number(clock.format(new Date()))
 const params = new URLSearchParams(location.search)
 const demoMode = params.get('demo') === '1'
+// `?calm=1` keeps the room still: no idle gags, no particles, no thought bubbles, no stirring
+// pets. People still walk, hand papers over and hop when a run is done. The system's reduced
+// motion setting switches the same things off, and the walking with them. (See `calmRoom` and
+// the "Whimsy" section of anim.js.)
+const calm = calmRoom(location.search)
 const fallbackRoster = [
   { id: 'kasey', label: 'Kasey', model: null, prop: 'Clipboard' },
   { id: 'builder', label: 'Builder', model: 'Fable', prop: 'Monitor' },
@@ -99,6 +104,50 @@ function tileRows(name, x, y, from, to) {
   const [sx, sy, sw] = sprite.rect, k = assets.scale
   ctx.imageSmoothingEnabled = false
   ctx.drawImage(sprite.image, sx, sy + from * k, sw, (to - from) * k, x, y + from, sw / k, to - from)
+  return true
+}
+
+// One small off-screen cell, at the canvas's own two-to-one, for anything drawn in slices.
+// Made the first time it is wanted and then reused. Returns its cleared context.
+let cell = null, cellCtx = null
+function freshCell() {
+  if (!cell) {
+    cell = document.createElement('canvas')
+    cell.width = cell.height = 96
+    cellCtx = cell.getContext('2d')
+    cellCtx.scale(2, 2)
+  }
+  cellCtx.clearRect(0, 0, 48, 48)
+  cellCtx.imageSmoothingEnabled = false
+  return cellCtx
+}
+// Copies rows `from` to `to` of the cell's first `w` columns to the room, with `from` at `top`.
+function cellRows(w, from, to, x, top) {
+  if (to <= from) return
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(cell, 0, from * 2, w * 2, (to - from) * 2, x, top, w, to - from)
+}
+
+// A tile's art with a small change, all in whole logical pixels: `move` [x, y, w, h, dx, dy]
+// shifts a part of it, `tall` is a row above which everything stands one pixel higher.
+// Returns false, having drawn nothing, without the art.
+function tilePose(name, x, y, { move, tall }) {
+  if (!move && !tall) return tile(name, x, y)
+  const sprite = CrewAssets.lookup(assets, images, 'tile', name)
+  if (!sprite) return false
+  const [sx, sy, sw, sh] = sprite.rect, k = assets.scale
+  const w = sw / k, h = sh / k
+  const c = freshCell()
+  c.drawImage(sprite.image, sx, sy, sw, sh, 0, 0, w, h)
+  if (move) {
+    const [mx, my, mw, mh, dx, dy] = move
+    c.clearRect(mx, my, mw, mh)
+    c.drawImage(sprite.image, sx + mx * k, sy + my * k, mw * k, mh * k, mx + dx, my + dy, mw, mh)
+  }
+  if (tall) {
+    cellRows(w, 0, tall, x, y - 1)
+    cellRows(w, tall - 1, h, x, y + tall - 1)
+  } else cellRows(w, 0, h, x, y)
   return true
 }
 
@@ -306,14 +355,26 @@ function lamp(x, y, glow, lit) {
   p('#fff4aa', -5, -13, 11, 3)
 }
 
-function cat(x, y, blink) {
-  if (tile('cat', x - 2, y - 3)) return
+// `pet` is the cat's whimsy: `ear` flicks an ear, `tall` arches its back a pixel.
+function cat(x, y, blink, pet) {
+  const { ear, seam } = layout.cat
+  if (tilePose('cat', x - 2, y - 3, { tall: pet?.tall && seam })) {
+    // A flick: the ear stands two pixels higher for a moment.
+    if (pet?.ear) {
+      const p = brush(ctx, x - 2 + ear[0], y - 3 + ear[1] - (pet.tall ? 1 : 0))
+      p(wood, -1, -1, 3, 1)
+      p(honey, 0, -1)
+      p(wood, 0, -2)
+    }
+    return
+  }
+  const up = pet?.tall ? 1 : 0, flick = pet?.ear ? 2 : 0
   const p = brush(ctx, x, y)
   p(wood, -2, 8, 23, 3)
-  p(ink, 2, 0, 16, 10)
-  p(honey, 3, 1, 14, 8)
+  p(ink, 2, -up, 16, 10 + up)
+  p(honey, 3, 1 - up, 14, 8 + up)
   p(ink, -1, -3, 3, 10)
-  p(ink, 7, -3, 3, 10)
+  p(ink, 7, -3 + flick, 3, 10 - flick)
   p(light, 0, -1, 9, 9)
   p(paper, 3, 4, 4, 4)
   for (const x of [1, 6]) p(ink, x, 3, 2, blink ? 2 : 1)
@@ -662,18 +723,42 @@ function label(text, x, y, chosen) {
 }
 
 // One line of speech over a head. `cx` is the speaker's middle, `bottom` the tail's root.
-function bubble(line, cx, bottom) {
+// `thought` (whimsy) marks the two ways of working without a tool: { kind: 'think', step }
+// makes it a thought with up to three dots after the words, { kind: 'wait', step } says
+// "waiting" beside a running hourglass.
+function bubble(line, cx, bottom, thought) {
   const edge = line.dim ? '#7d7377' : ink, fill = line.dim ? '#b9b3a8' : paper
-  const w = textWidth(line.text) + 6
+  const text = thought?.kind === 'wait' ? 'waiting' : line.text
+  const wide = textWidth(text)
+  const w = wide + 6 + (thought ? 7 : 0)
   const x = Math.max(1, Math.min(W - 1 - w, Math.round(cx - w / 2)))
   const y = bottom - 9
   r(edge, x + 1, y, w - 2, 9)
   r(edge, x, y + 1, w, 7)
   r(fill, x + 1, y + 1, w - 2, 7)
-  r(edge, cx - 1, bottom, 3, 1)
-  r(edge, cx, bottom + 1, 1, 1)
-  r(fill, cx - 1, bottom - 1, 3, 1)
-  write(line.text, x + 3, y + 2, line.dim ? '#6a5f63' : ink)
+  if (thought?.kind === 'think') {
+    // Two puffs instead of a tail.
+    r(edge, cx - 1, bottom + 1, 3, 3)
+    r(fill, cx, bottom + 2, 1, 1)
+    r(edge, cx + 2, bottom + 4, 1, 1)
+  } else {
+    r(edge, cx - 1, bottom, 3, 1)
+    r(edge, cx, bottom + 1, 1, 1)
+    r(fill, cx - 1, bottom - 1, 3, 1)
+  }
+  write(text, x + 3, y + 2, line.dim ? '#6a5f63' : ink)
+  const p = brush(ctx, x + wide + 5, y + 2)
+  if (thought?.kind === 'think') for (let i = 0; i < thought.step; i++) p(ink, i * 2, 4)
+  if (thought?.kind === 'wait') {
+    // The sand is in the top glass, then falling, then in the bottom one.
+    p(ink, 0, 0, 5, 1)
+    p(ink, 0, 4, 5, 1)
+    for (const a of [1, 3]) for (const b of [1, 3]) p(ink, a, b)
+    p(ink, 2, 2)
+    if (thought.step < 2) p(gold, 2, 1)
+    if (thought.step === 1) p(gold, 2, 2)
+    if (thought.step > 0) p(gold, 2, 3)
+  }
 }
 
 // Kasey's list of projects, to the right of his head: it lies over the empty table top there.
@@ -733,6 +818,167 @@ function chalkboard() {
   }
 }
 
+// ---- Whimsy ----
+// Everything here draws what the animation model asked for and decides nothing: see the
+// "Whimsy" section of anim.js for what plays and when. All of it is whole pixels in colours
+// the room already uses.
+
+const cyan = '#70ffe3', steam = '#d2d4d6', steel = '#aeb2b6', faint = '#cc9f75'
+const paints = ['#f087a3', '#79bed2', gold, '#8ab867']
+const fleckInks = { writer: [ink, '#8c3046'], visitor: ['#2f8f86', dark] }
+// The tiny drawings behind `scene.particles`: (brush at the mote, variant, whose it is).
+const motes = {
+  dot(p, v) { p(paints[v % paints.length]) },
+  blob(p, v) { p(paints[v % paints.length], 0, 0, 2, 2) },
+  fleck(p, v, who) { p((fleckInks[who] ?? fleckInks.visitor)[v % 2], 0, 0, 1, 2) },
+  spark(p, v) { p(v ? paper : gold) },
+  // A star about its middle: a point, a small cross, a bigger one.
+  star(p, v) {
+    if (v > 0) {
+      p(gold, -v, 0, 2 * v + 1, 1)
+      p(gold, 0, -v, 1, 2 * v + 1)
+    }
+    p(paper)
+  },
+  z(p, v) {
+    const n = v ? 4 : 3
+    p(paper, 0, 0, n, 1)
+    p(paper, 0, n - 1, n, 1)
+    for (let i = 1; i < n - 1; i++) p(paper, n - 1 - i, i)
+  },
+  bang(p) {
+    p(gold, 0, 0, 2, 4)
+    p(gold, 0, 5, 2, 1)
+  },
+  // Beside a tapping foot: a line on the floor and two flecks going up, dark and pale so that
+  // one of them shows on any floor.
+  tap(p) {
+    p(ink, 0, 2, 3, 1)
+    p(paper, 3, 0)
+    p(paper, 4, -1)
+    p(paper, 1, 0)
+  },
+  note(p, v) {
+    p(ink, 2, 0, 1, 4)
+    p(ink, 0, 3, 2, 2)
+    if (!v) return p(ink, 3, 1)
+    p(ink, 2, 0, 5, 1)
+    p(ink, 6, 0, 1, 4)
+    p(ink, 4, 3, 2, 2)
+  },
+  // A wrench turning: jaws up, right, down, left.
+  wrench(p, v) {
+    const across = v % 2, end = v === 0 || v === 3 ? -3 : 3
+    if (across) p(steam, -2, 0, 5, 1)
+    else p(steam, 0, -2, 1, 5)
+    for (const side of [-1, 1]) p(steel, across ? end : side, across ? side : end)
+  },
+  pad(p) {
+    p(ink, 0, 0, 9, 9)
+    p(paper, 1, 1, 7, 7)
+    p(wood, 1, 0, 7, 1)
+  },
+  dash(p, v) { p(ink, 0, 0, v, 1) },
+  pencil(p) {
+    p(ink)
+    p(gold, 1, -1)
+    p(gold, 2, -2)
+    p(paints[0], 3, -3)
+  },
+  ball(p) {
+    p(paper, 0, 0, 2, 2)
+    p(faint, 1, 1)
+  },
+  cloth(p) {
+    p('#bde5dc', 0, 0, 3, 2)
+    p(paper, 0, 0, 2, 1)
+  },
+  // An open book whose page lies right, stands, then lies left.
+  book(p, v) {
+    p('#b14447', 0, 5, 9, 1)
+    p(paper, 0, 1, 9, 4)
+    p(wood, 4, 1, 1, 5)
+    for (const a of [1, 6]) for (const b of [2, 4]) p(faint, a, b, 2, 1)
+    if (v === 1) p(paper, 4, -2, 1, 3)
+    else p(light, v ? 0 : 5, 1, 4, 1)
+  },
+  baton(p, v) {
+    for (let i = 0; i < 4; i++) p(i === 3 ? gold : paper, (v - 1) * i, -i)
+  },
+  light(p) {
+    p(gold, 0, 0, 2, 2)
+    p('#fff4aa')
+  },
+  signal(p, v) {
+    p(cyan)
+    p(cyan, v ? 1 : -1, 1)
+    p(cyan, 0, 2)
+  },
+  steam(p, v) {
+    if (v < 2) return p(steam, 0, 0, v + 1, v + 1)
+    p(steam, 1, 0)
+    p(steam, 0, 1)
+    p(steel, 2, 1)
+    p(steel, 1, 2)
+  },
+  tick(p) {
+    p(dots.busy, 0, 1)
+    p(dots.busy, 1, 2)
+    p(dots.busy, 2, 1)
+    p(dots.busy, 3, 0)
+  },
+  glyph(p, v) { p('#91efaa', 0, 0, v, 1) },
+  page(p, v) {
+    if (v === 1) return p(paper, 1, -1, 2, 4)
+    p(paper, 0, 0, 4, 3)
+    p(faint, v ? 0 : 1, v ? 2 : 1, v ? 4 : 2, 1)
+  },
+  // In the colour of whoever finished, with paper and gold; it turns as it falls.
+  confetti(p, v, who) {
+    const tall = v >= 3
+    p([chalk[who] ?? chalk.visitor, paper, gold][v % 3], 0, 0, tall ? 1 : 2, tall ? 2 : 1)
+  },
+  // A hand waving beside the head, on the left (0, 1) or the right (2, 3).
+  wave(p, v) {
+    const out = v >= 2 ? 1 : -1, up = v % 2
+    p(paper, up ? out : 0, -up, 2, 2)
+    p(light, 3 * out + (out < 0 ? 1 : 0), 2 - 3 * up)
+  }
+}
+function particles() {
+  for (const m of scene.particles) {
+    if (!Object.hasOwn(motes, m.kind)) continue
+    // A brush at the mote: one pixel there unless told otherwise.
+    motes[m.kind]((color, x = 0, y = 0, w = 1, h = 1) => r(color, m.x + x, m.y + y, w, h), m.v, m.who)
+  }
+}
+
+// A character drawn `tweak.lift` pixels off the floor, squashed or stretched by whole rows at
+// the waist (`squash` below or above zero), or with a line of light across row `scan`.
+function tweaked(id, pose, frame, direction, x, y, tweak) {
+  const top = y - tweak.lift, squash = tweak.squash
+  if (!squash && tweak.scan == null) return drawSprite('character', id, pose, frame, direction, x, top)
+  const c = freshCell()
+  drawSprite('character', id, pose, frame, direction, 0, 0, c)
+  if (tweak.scan != null) {
+    // Only where the character is: the line takes its shape.
+    c.globalCompositeOperation = 'source-atop'
+    c.fillStyle = cyan
+    c.fillRect(0, tweak.scan, 16, 1)
+    c.globalCompositeOperation = 'source-over'
+  }
+  const waist = 17, n = Math.abs(squash)
+  if (squash > 0) {
+    // Taller: the head goes up and the rows under it show twice.
+    cellRows(16, 0, waist, x, top - n)
+    cellRows(16, waist - n, 24, x, top + waist - n)
+  } else {
+    // Shorter: the head comes down over the rows under it.
+    cellRows(16, 0, waist, x, top + n)
+    cellRows(16, waist + n, 24, x, top + waist + n)
+  }
+}
+
 // Preserve the original 8×12 sampling before doubling a scale-1 helper.
 const miniatures = new WeakMap()
 function miniature(image, rect) {
@@ -777,7 +1023,7 @@ function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
     draw(target, x, y, pose, frame, direction)
   }
   if (kind === 'helper') helper(id, x, y, frame)
-  if (kind === 'cat') cat(x, y, frame)
+  if (kind === 'cat') cat(x, y, frame, scene?.pets.cat)
   if (kind === 'desk') desk(id, x, y)
   if (kind === 'paper') sheet(x, y)
   if (kind === 'puff') puff(x, y, frame)
@@ -791,7 +1037,10 @@ function decorThings() {
     const size = assets?.tiles.frames[name] && tileSize(name)
     if (!size) continue
     list.push({ z: y + size[1], draw: () => {
-      tile(name, x, y)
+      // The dog wags its tail a pixel and lifts its head (whimsy).
+      const pet = name === 'dog' && scene?.pets.dog
+      if (pet) tilePose(name, x, y, { move: pet.wag && layout.optional.dog.tail.concat(0, -1), tall: pet.up && layout.optional.dog.seam })
+      else tile(name, x, y)
       if (name === 'bonsai' || name === 'tea_set') {
         // Adjacent stands form one table when both items are present.
         const top = y + size[1]
@@ -836,10 +1085,13 @@ function render() {
 
   // `left`, `top` is the floor tile's corner under the feet. `carrying` adds a paper in hand.
   const person = (id, actor, left, top, carrying) => {
-    const { pose, frame, dir } = actor
+    // A gag or the work at a desk may turn the character, hold its frame or move it a pixel.
+    const tweak = actor.tweak
+    const pose = tweak?.pose ?? actor.pose, frame = tweak?.frame ?? actor.frame, dir = tweak?.dir ?? actor.dir
     const { x, y, z } = characterPosition(Math.round(left), Math.round(top), pose)
     things.push({ z, draw: () => {
-      drawSprite('character', id, pose, frame, dir, x, y)
+      if (tweak) tweaked(id, pose, frame, dir, x, y, tweak)
+      else drawSprite('character', id, pose, frame, dir, x, y)
       if (carrying && dir !== 'up') drawSprite('paper', id, 'idle', 0, 'down', x + (dir === 'left' ? 1 : 10), y + 12)
     } })
     hits.push({ x, y, w: 16, h: 24, key: id })
@@ -878,7 +1130,7 @@ function render() {
       things.push({ z: z + 1, draw: () => drawSprite('helper', member.id, 'sit', a.helperFrame, 'down', beside, y + 12) })
     }
     if (a.puff != null) overlay.push(() => drawSprite('puff', member.id, 'idle', Math.floor(a.puff * 4), 'down', x + 2, y - 8))
-    if (a.bubble) overlay.push(() => bubble(a.bubble, x + 8, y - 3))
+    if (a.bubble) overlay.push(() => bubble(a.bubble, x + 8, y - 3, a.thought))
     if (a.badge) overlay.push(() => {
       r(ink, x + 11, y, textWidth(a.badge) + 4, 9)
       r(gold, x + 12, y + 1, textWidth(a.badge) + 2, 7)
@@ -906,7 +1158,7 @@ function render() {
     const speaks = visitor.bubble && visitor.mode === 'stay' && !spoken
     if (speaks) {
       spoken = true
-      overlay.push(() => bubble(visitor.bubble, x + 8, y - 3))
+      overlay.push(() => bubble(visitor.bubble, x + 8, y - 3, visitor.thought))
     }
     if (visitor.alert) overlay.push(() => drawSprite('alert', 'visitor', 'idle', 0, 'down', x + 5, y - (speaks ? 23 : 12) + scene.bob))
   }
@@ -915,6 +1167,9 @@ function render() {
 
   things.sort((a, b) => a.z - b.z)
   for (const thing of things) thing.draw()
+  // Under the name plates, and under the bubbles and badges drawn last: nothing whimsical
+  // ever covers a word.
+  particles()
   for (const [text, x, y, key] of names) label(text, x, y, key === chosen)
   if (night || twilight) {
     r(night ? '#1e205c55' : '#ff70352b', 0, 0, W, H)
@@ -946,7 +1201,7 @@ function tick() {
   queued = []
   do {
     const dt = Math.min(left, 100)
-    scene = advance(scene, snapshot, effects, dt, motion.matches, assets)
+    scene = advance(scene, snapshot, effects, dt, motion.matches, assets, calm)
     play(scene.sounds)
     effects = []
     left -= dt
