@@ -458,6 +458,8 @@ real `https://<hub>.<tailnet>.ts.net` address, tested from the hub itself:
 - a pairing code works once, the cookie it sets opens the office, `/api/state` and the live stream,
   and a cross-site request is refused.
 
+An iPhone on the same tailnet then paired in Safari with a code and opened the office.
+
 The first HTTPS request after `tailscale serve` can take several seconds while the certificate is issued.
 
 On the Standalone Mac app the `tailscale` command is not installed automatically: use Settings, CLI
@@ -467,7 +469,7 @@ integration, "Install Now", or call `/Applications/Tailscale.app/Contents/MacOS/
 
 These still rest on Tailscale's and Claude Code's documentation, and on tests with simulated requests:
 
-- a second computer sending hooks, and a phone opening the office;
+- a second computer sending hooks;
 - that the proxy passes the hub name through as `Host`, sets `X-Forwarded-Proto: https`, sets
   `Tailscale-User-Login` (needed only if you use `--login`), and marks Funnel traffic with
   `Tailscale-Funnel-Request`;
