@@ -2,7 +2,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { parseArgs, isDeepStrictEqual } = require('node:util')
+const { parseOptions } = require('../lib/cli')
+const { isDeepStrictEqual } = require('node:util')
 const { EVENTS, hookUrl, isOurs, install, uninstall } = require('../lib/hooks-config')
 
 function backupFile(file) {
@@ -51,10 +52,7 @@ function ownedEvents(settings) {
 }
 
 function main() {
-  const { positionals, values } = parseArgs({
-    allowPositionals: true,
-    options: { port: { type: 'string' }, 'dry-run': { type: 'boolean' } }
-  })
+  const { positionals, values } = parseOptions(['port'], ['dry-run'])
   const [action] = positionals
   if (positionals.length !== 1 || !['install', 'uninstall'].includes(action)) {
     throw new Error('Usage: node bin/hooks.js install|uninstall [--port N] [--dry-run]')
@@ -85,7 +83,7 @@ function main() {
   const dry = values['dry-run']
   const report = dry ? console.error : console.log
   report(`Settings: ${file}`)
-  const changed = !stat || !isDeepStrictEqual(settings, result)
+  const changed = !isDeepStrictEqual(settings, result)
   if (dry) process.stdout.write(content)
   if (!changed) report('No changes needed.')
   else if (!dry) {

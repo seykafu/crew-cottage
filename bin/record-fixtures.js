@@ -1,7 +1,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { parseArgs } = require('node:util')
+const { parseOptions } = require('../lib/cli')
 const { createRedactor, hasSecret } = require('../lib/redact')
 
 function record({ input, out, max = Infinity, home, username }) {
@@ -35,10 +35,15 @@ function record({ input, out, max = Infinity, home, username }) {
   }
   fs.mkdirSync(out, { recursive: true, mode: 0o700 })
   const files = []
+  let number = 1
   try {
     for (const { lines } of sessions.values()) {
-      const file = path.join(out, 'recorded-' + (files.length + 1) + '.jsonl')
-      const fd = fs.openSync(file, 'wx', 0o600)
+      let file, fd
+      while (fd === undefined) {
+        file = path.join(out, 'recorded-' + number++ + '.jsonl')
+        try { fd = fs.openSync(file, 'wx', 0o600) }
+        catch (error) { if (error.code !== 'EEXIST') throw error }
+      }
       files.push(file)
       try { fs.writeFileSync(fd, lines.join('\n') + '\n') } finally { fs.closeSync(fd) }
     }
@@ -54,7 +59,8 @@ function record({ input, out, max = Infinity, home, username }) {
 
 if (require.main === module) {
   try {
-    const { values } = parseArgs({ options: { in: { type: 'string' }, out: { type: 'string' }, max: { type: 'string' } } })
+    const { values, positionals } = parseOptions(['in', 'out', 'max'])
+    if (positionals.length) throw new Error('Unexpected positional argument')
     const home = os.homedir()
     const dir = process.env.CREW_COTTAGE_HOME || path.join(home, '.crew-cottage')
     if (values.max !== undefined && !/^\d+$/.test(values.max)) throw new Error('Expected --max N')

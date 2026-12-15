@@ -179,7 +179,7 @@
       sounds: [],               // [{ name, ok? }] emitted by the last advance
       kasey: { x: c * TILE, y: r * TILE, dir: 'down', pose: 'idle', frame: 0,
                path: null, i: 0, p: 0, job: null, queue: [], bubble: null, alert: false },
-      pending: {},              // actor key -> handoffs Kasey has not delivered yet
+      pending: {},              // actor key -> run IDs for handoffs Kasey has not delivered yet
       cheer: {}, puff: {},      // actor key -> scene time the hop or the puff ends
       actors: {},               // actor key -> what to draw at that desk
       visitors: [],
@@ -247,8 +247,8 @@
   }
 
   function release(scene, job) {
-    const left = (scene.pending[job.to] || 0) - 1
-    if (left > 0) scene.pending[job.to] = left
+    const left = (scene.pending[job.to] || []).filter(id => id !== job.runId)
+    if (left.length) scene.pending[job.to] = left
     else delete scene.pending[job.to]
   }
 
@@ -273,7 +273,7 @@
         }
         const queue = scene.kasey.queue
         queue.push({ id: effect.id, to, runId, slot: validSlot(effect.slot) ? effect.slot : 0, phase: 'wait' })
-        if (to !== 'visitor') scene.pending[to] = (scene.pending[to] || 0) + 1
+        if (to !== 'visitor') (scene.pending[to] ??= []).push(runId)
         while (queue.length > MAX_WAITING) release(scene, queue.shift())
         break
       }
@@ -458,7 +458,11 @@
       const status = STATUSES.includes(a.status) ? a.status : 'idle'
       const open = Math.max(int(a.count), status === 'idle' ? 0 : 1)
       // A run Kasey is still carrying the paper for is not shown yet.
-      const count = Math.max(0, open - (scene.pending[a.key] || 0))
+      const pending = scene.pending[a.key] || []
+      const runs = arr(a.runs)
+      // Older demo snapshots may supply only a count.
+      const waiting = runs.length ? runs.filter(r => pending.includes(r?.id)).length : pending.length
+      const count = Math.max(0, open - waiting)
       const shown = count > 0 ? status : 'idle'
       const cheer = (scene.cheer[a.key] || 0) > scene.t
       const puffEnd = scene.puff[a.key] || 0

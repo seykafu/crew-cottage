@@ -538,7 +538,7 @@ createState({ home, dir, now, timers, fs }) -> {
 | Unparseable or wrong top-level shape | rename to `state.corrupt-<ms>.json` (keep the newest 3), start from `initialState(now)`, log one line to stderr |
 | `schema` not 1 | rename to `state.schema-<n>-<ms>.json`, start fresh (migrations slot in here later) |
 | Field validation | `deserialize` drops runs, sessions, entries and log lines that fail type checks or `ID_RE`, re-caps every string, clamps counters to at least max id + 1, sets `effects = []`, rebuilds `index` |
-| Raw log | `raw-events.jsonl`, one `{"receivedAt": ISO, "payload": {...}}` per line (as the scaffold writes), appended in order, rotated at `RAW_ROTATE_BYTES`. `CREW_COTTAGE_RECORD=0` turns it off. |
+| Raw log | `raw-events.jsonl`, one `{"receivedAt": ISO, "payload": {...}}` per line (as the scaffold writes), appended in order, rotated at `RAW_ROTATE_BYTES`. Off by default; `CREW_COTTAGE_RECORD=1` turns it on. |
 
 ### 7.3 What `server.js` wires
 
@@ -693,7 +693,7 @@ Unit tests beside the fixtures:
 
 ## 12. Fixture recording and redaction
 
-`node scripts/make-fixture.js <raw-events.jsonl> [--from <line>] [--to <line>] > test/fixtures/<name>.jsonl`
+`node bin/record-fixtures.js [--in <raw-events.jsonl>] [--out test/fixtures/recorded] [--max N]`
 reads raw lines, rewrites `receivedAt` to `at = T0 + (receivedAt - first receivedAt)` and passes each payload
 through one redactor created for the file.
 

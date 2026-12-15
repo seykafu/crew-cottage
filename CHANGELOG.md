@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to Crew Cottage are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [2.0.0] - 2026-12-15
+
+### Added
+
+- Hook installer: `npm run hooks` and `npm run unhooks` edit `~/.claude/settings.json`, with `--port`, `--dry-run`, timestamped backups and an ownership header (`bin/hooks.js`, `lib/hooks-config.js`).
+- Event model and state machine: `normalize`, a pure `reduce` and `snapshot` turn hook events into runs, sessions, effects and a log (`lib/`).
+- Handoffs, tool bubbles, `x2` for parallel runs, a red "!" for notifications and "lost track" timeouts.
+- Several Claude sessions at once, shown with their project names.
+- Visitors: agents outside the crew sit at the hot desk.
+- Codex robot (Astra and Sol), with a result-file watcher that detects its real finish (`lib/codex-watcher.js`).
+- Chalkboard with today's counts, a task board and per-desk history with the latest outputs.
+- Persistence to `state.json` in `~/.crew-cottage`, with recovery from corrupt or newer-schema files (`lib/store.js`).
+- Optional raw hook recording with `CREW_COTTAGE_RECORD=1`, and `npm run record-fixtures` to turn it into redacted test fixtures (`bin/record-fixtures.js`, `lib/redact.js`).
+- Fixture replay tests and tests for each module (`npm test`).
+- Day, twilight and night on the Toronto clock, with `?hour=` to preview.
+- `?demo=1` scripted demo (`public/demo.js`).
+- Optional art and audio through `public/assets/manifest.json`, with per-item procedural fallback, `?procedural=1` and `npm run check-assets`.
+- Sound toggle, off by default and remembered in the browser, with synthesized effects (`public/audio.js`).
+- Keyboard use of the crew list (arrow keys, Home, End) and reduced-motion support.
+- `CREW_COTTAGE_PORT` and `CREW_COTTAGE_HOME` environment variables.
+- Design document for the event model and state machine (`docs/DESIGN.md`).
+- Full README.
+
+### Changed
+
+- The snapshot sent to the page now carries crew, sessions, visitors, board, log and effects, not just an event count and the last event.
+- Hook requests are acknowledged with an empty `200` instead of a JSON `{}` body, so the server never sends back a decision.
+- Raw hook recording is now opt in (`CREW_COTTAGE_RECORD=1`).
+
+### Security
+
+- The server rejects any `Host` other than `127.0.0.1:<port>` or `localhost:<port>`.
+- Requests with an `Origin` header are rejected, and hook bodies must be `application/json` and at most 1 MiB.
+- Hook text is cleaned and capped, ids are checked against a strict pattern, and paths are replaced with `[path]` in snapshots.
+- The page writes hook text with `textContent` or canvas text only, never as HTML.
+- The data directory is created with mode `0700` and its files with `0600`.
+- Raw recording is off unless enabled, and fixtures are redacted and privacy-checked before they are kept.
+
+## [1.0.0] - 2026-12-15
+
+### Added
+
+- Local zero-dependency Node server on `127.0.0.1:4517` with `POST /hook`, `/api/state`, an SSE `/events` stream and static files.
+- Procedurally drawn pixel-art office on a canvas, with no art files needed.
+- Crew roster in `lib/roster.js`.
+- Server tests.

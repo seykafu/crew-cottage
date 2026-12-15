@@ -140,3 +140,86 @@ test('in-process hook, history, SSE and shutdown', async t => {
   assert.deepEqual(JSON.parse(line).payload,JSON.parse(payload))
   assert.equal(JSON.parse(await fs.readFile(path.join(dir,'state.json'),'utf8')).state.eventCount,1)
 })
+
+async function harness(t) {
+  const {EventEmitter} = require('node:events')
+  const {Readable} = require('node:stream')
+  const dir = await fs.mkdtemp(path.join(__dirname,'events-'))
+  const clock = require('./helpers/clock').clock()
+  const app = createServer({dir,now:clock.now,timers:clock.timers,record:false})
+  app.server.listen = (port,host,ready) => ready()
+  await app.listen()
+  t.after(async () => {
+    await app.close()
+    await fs.rm(dir,{recursive:true,force:true})
+  })
+  function request(url,payload) {
+    const req = Object.assign(Readable.from(payload ? [Buffer.from(JSON.stringify(payload))] : []),{
+      method:payload?'POST':'GET',url,socket:{localPort:4517},
+      headers:{host:'localhost:4517','content-type':'application/json'}
+    })
+    const res = Object.assign(new EventEmitter(),{
+      frames:[], writeHead(status){ this.status=status; return this },
+      write(frame){ this.frames.push(frame); return false },
+      destroy(){ this.destroyed=true; this.emit('close') },
+      end(data=''){ this.body=data; this.writableEnded=true; this.emit('close') }
+    })
+    res.finished = new Promise(resolve=>res.once('close',()=>resolve(res)))
+    app.server.emit('request',req,res)
+    return res
+  }
+  return {dir,request,...clock}
+}
+
+test('static files reject symlinks outside public',async t => {
+  const {request,dir} = await harness(t)
+  const name = path.basename(dir)+'.js'
+  const link = path.join(__dirname,'../public',name)
+  await fs.symlink(require.resolve('../server'),link)
+  t.after(()=>fs.unlink(link))
+  assert.equal((await request('/'+name).finished).status,403)
+})
+
+test('resume acknowledgement follows the prior read and fails open at 300 ms',async t => {
+  const {request,dir,advance} = await harness(t)
+  const launch = id => request('/hook',{session_id:'s',hook_event_name:'PreToolUse',tool_name:'Bash',
+    tool_use_id:id,cwd:dir,tool_input:{command:'codex.sh job.md --resume'}})
+  await launch('a').finished
+  const file = path.join(dir,'job.result.json')
+  await fs.writeFile(file,JSON.stringify({rawOutput:'previous'}))
+  const res = await launch('b').finished
+  assert.equal(res.status,200)
+  assert.equal(res.body,'')
+  await fs.truncate(file)
+  const history = JSON.parse(request('/api/history?actor=codex').body)
+  assert.equal(history.entries[0]?.output,'previous')
+  const stat = fs.stat
+  let release
+  const gate = new Promise(resolve=>{ release=resolve })
+  fs.stat = async name => { if (name===file) await gate; return stat(name) }
+  try {
+    const slow = launch('c')
+    await new Promise(resolve=>setImmediate(resolve))
+    await advance(299)
+    assert.ok(!slow.writableEnded)
+    await advance(1)
+    assert.equal(slow.status,200)
+    assert.equal(slow.body,'')
+  } finally { fs.stat=stat; release() }
+})
+
+test('SSE coalesces blocked snapshots, skips heartbeats and closes stalled clients',async t => {
+  const {request,advance} = await harness(t)
+  const stream = request('/events')
+  for (let i=0;i<3;i++) {
+    await request('/hook',{hook_event_name:'UserPromptSubmit',session_id:'s'}).finished
+    await advance(50)
+  }
+  await advance(20000)
+  assert.equal(stream.frames.length,1)
+  stream.emit('drain')
+  assert.equal(stream.frames.length,2)
+  assert.match(stream.frames[1],/"eventCount":3/)
+  await advance(60000)
+  assert.ok(stream.destroyed)
+})

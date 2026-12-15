@@ -19,7 +19,7 @@ function freeze(x) {
 
 const keys = (value, names) => assert.deepEqual(Object.keys(value).sort(), names.split(' ').sort())
 function checkView(view, state) {
-  keys(view, 'version epoch seq now day eventCount kasey actors visitors board log effects')
+  keys(view, 'version epoch seq now day eventCount kasey actors visitors visitorRev board log effects')
   keys(view.kasey, 'status sessions')
   keys(view.board, 'day total rows')
   assert.ok(view.board.total >= 0 && view.eventCount >= 0)
@@ -35,7 +35,7 @@ function checkView(view, state) {
     details(x)
   }
   for (const x of view.actors) {
-    keys(x, 'key label status count alert bubble runs today latest')
+    keys(x, 'key rev label status count alert bubble runs today latest')
     assert.ok(x.count >= 0 && x.today >= 0)
     if (x.bubble) keys(x.bubble, 'tool detail text')
     if (x.latest) keys(x.latest, 'id title at ok excerpt')

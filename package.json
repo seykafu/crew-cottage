@@ -1,8 +1,8 @@
 {
   "name": "crew-cottage",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=18.13" },
   "scripts": {
     "start": "node server.js",
     "hooks": "node bin/hooks.js install",

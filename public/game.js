@@ -1,4 +1,4 @@
-import { createPanel } from '/panel.js'
+import { createPanel } from './panel.js'
 
 // The animation model and the demo script are classic scripts loaded before this module.
 const { layout, advance, effectsCursor, truncate, TILE } = globalThis.CrewAnim
@@ -771,6 +771,10 @@ function tick() {
 function receive(value) {
   snapshot = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
   const step = effectsCursor(cursor, snapshot)
+  if (cursor && cursor.epoch !== step.cursor.epoch) {
+    scene = null
+    queued = []
+  }
   cursor = step.cursor
   queued.push(...step.play)
   panel?.update(snapshot, step.play)

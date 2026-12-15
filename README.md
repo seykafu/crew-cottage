@@ -1,5 +1,233 @@
 # Crew Cottage
-A local pixel-art office for Kasey and her AI crew.
 
-Run `npm start` with Node.js 18 or newer.
+Crew Cottage is a 2D pixel-art office that runs on your own machine. Kasey, the orchestrator, sits at her desk and watches her crew of AI agents work, live. The crew moves because of real Claude Code hook events, not a script. The crew:
+
+| Desk | Model |
+| --- | --- |
+| Builder | Fable |
+| Writer | Sonnet |
+| Researcher | Opus |
+| Deep Researcher | Fable |
+| Artist | Sonnet |
+| Composer | Sonnet |
+| Codex robot | Astra or Sol |
+
+Any other kind of agent (for example `Explore` or `general-purpose`) shows up as a visitor.
+
+It has no dependencies. Nothing to install.
+
+
+![The office by day](docs/office-day.jpg)
+
+![The office at night](docs/office-night.jpg)
+
+Both screenshots are from the built-in demo (`?demo=1`) with the hour set by `?hour=13` and `?hour=22`.
+
+## Quick start
+
+You need Node.js 18 or newer.
+
+```
+npm start
+```
+
 Open http://127.0.0.1:4517
+
+To connect your Claude Code sessions, run:
+
+```
+npm run hooks
+```
+
+This adds HTTP hooks to `~/.claude/settings.json`. Claude sessions read hooks when they start, so restart any open session (or review `/hooks`) to pick them up. To take the hooks out again:
+
+```
+npm run unhooks
+```
+
+No hooks yet? Open http://127.0.0.1:4517/?demo=1 to watch a scripted 56 second demo that restarts when it ends. It needs no hook events.
+
+## What you see
+
+- **Handoffs.** When Kasey sends work to a crew member, she walks over to the desk. The agent then works at its desk.
+- **Tool bubbles.** The agent's speech bubble shows the tool it is using right now, such as `Read` with a file name. With no tool in flight it says "thinking".
+- **x2.** If two runs of the same agent are open at once, the desk shows `x2` (or `x3`, and so on).
+- **Several sessions.** Each open Claude Code session appears in Kasey's bubble with its project name (the folder name of its working directory). A session leaves the bubble after 15 minutes with no events and no open runs.
+- **The Codex robot.** Codex work is a shell command (`codex.sh` or `task.sh`), and no hook fires when a background shell ends. So Crew Cottage watches for the job's result file, which is the prompt path with `.md` swapped for `.result.json`. It checks every 2 seconds. A result with status 0 (or no status) is a success. Any other status is a failure. The robot is labeled Astra or Sol, or "Astra + Sol" when both are running.
+- **Red "!".** A permission prompt, an idle prompt, an agent asking for input or an elicitation dialog puts a red "!" on the desk (or on Kasey) until the session moves on.
+- **Visitors.** Agents that are not on the crew come in through the door and sit at the hot desk. A "+N" shows when more visitors are in than the room shows.
+- **"Lost track".** An agent that sends no events for 30 minutes shows "lost track". Codex gets 2 hours, because nothing fires while its background shell runs. A run is exempt while it has an alert open or has child runs of its own. A lost run is removed after 6 hours, or after 24 hours if a Codex result file is still being watched.
+- **Chalkboard and task history.** The chalkboard counts today's finished tasks per desk, with `X` for Codex and `V` for visitors. Click it, or "Today's board", for the day's task list. Click a crew member to see their latest output and history. Each desk keeps its last 50 entries, and the newest 5 keep the full output.
+- **Day and night.** The room follows the clock in Toronto (`America/Toronto`). Night is 19:00 to 06:59, with twilight at 07:00 and 18:00. The day's counts reset at midnight Toronto time.
+- **Sound is off by default.** The "Sound off" button in the header turns it on. The choice is remembered in your browser.
+
+## How it works
+
+```
+Claude Code hook
+      |  POST /hook (JSON)
+      v
+  server.js -- answers 200 with an empty body, right away
+      |
+      v
+  normalize -> reduce -> snapshot --SSE (/events)--> browser canvas
+  (lib/normalize) (lib/reducer) (lib/snapshot)       (public/game.js)
+                      ^   |
+ result files --> codex watcher     +--> state.json (debounced save)
+```
+
+- Claude Code POSTs each hook event to `http://127.0.0.1:4517/hook`.
+- The server replies `200` with an empty body at once. It never sends a decision back.
+- `normalize` turns a raw payload into a small, cleaned event. It caps every string and drops invalid ids.
+- `reduce` is a pure state machine. It takes the old state and an event and returns the new state. A 10 second tick handles timeouts and the day rollover.
+- `snapshot` builds the view the browser needs. It has no full outputs, no working directories and no result file paths.
+- The server pushes each snapshot to the page over Server-Sent Events (`/events`). It also serves `/api/state`, `/api/roster` and `/api/history?actor=<key>`.
+- The canvas renderer draws the office from the snapshot. The side panel is plain HTML.
+- The Codex watcher polls result files for open Codex runs and feeds the outcome back into `reduce`.
+- State is saved to `state.json` about a second after a change, and at the latest 5 seconds after the first unsaved change. On start it loads the file again, so a restart does not forget the day.
+- One-shot things (a handoff walk, a done chime, a footstep) are sent as numbered effects. The page plays each effect once. On first load, or after a server restart, it plays none of the old ones.
+
+More detail is in [docs/DESIGN.md](docs/DESIGN.md).
+
+## Hooks
+
+`npm run hooks` edits `~/.claude/settings.json`. For each of these nine events it adds one HTTP hook:
+
+`PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`, `Stop`, `Notification`, `SessionEnd`, `UserPromptSubmit`
+
+Each hook looks like this:
+
+```json
+{
+  "type": "http",
+  "url": "http://127.0.0.1:4517/hook",
+  "timeout": 2,
+  "headers": { "X-Crew-Cottage": "1" }
+}
+```
+
+- **Ownership.** The header `X-Crew-Cottage: 1`, together with a URL of the form `http://127.0.0.1:<port>/hook`, marks a hook as ours. Only hooks with both are ever changed or removed. Your own hooks are left alone.
+- **Backup.** If the settings file exists, it is copied first to `settings.json.crew-cottage-backup-YYYYMMDD-HHMMSS` in the same folder. The new file is written to a temp file and renamed into place, with the old file's permissions.
+- **Idempotent.** Running it twice gives the same result. It removes its own old entries and adds fresh ones. If nothing would change it prints "No changes needed." and writes nothing.
+- **`npm run unhooks`** removes only the hooks we own. Empty groups it leaves behind are cleaned up. Everything else stays.
+- **Options.** `--port N` writes a different port into the hook URL. The default is `CREW_COTTAGE_PORT`, or 4517. `--dry-run` prints the settings it would write and changes nothing. With npm, pass options after `--`:
+
+  ```
+  npm run hooks -- --port 4600 --dry-run
+  ```
+
+- **Allowed URLs.** If your settings have `allowedHttpHookUrls`, the installer warns when the hook URL is not allowed by it.
+- **Why they fail open.** Claude Code treats a refused connection, a timeout or a non-2xx reply from an `http` hook as a non-blocking error and carries on, as long as the hook does not set `onFailure: "block"` (ours does not). So when the office is not running, Claude works as usual. When it is running, the server never returns a decision: it always answers `200` with an empty body, even for a bad request. The 2 second timeout keeps a slow server from holding up a session.
+- **Why SessionStart is not hooked.** Claude Code does not support `http` hooks on `SessionStart` (only `command` and `mcp_tool`). A session shows up at its first event instead.
+
+## Configuration
+
+| Setting | Where | What it does | Default |
+| --- | --- | --- | --- |
+| `CREW_COTTAGE_PORT` | environment | Port the server listens on. `npm run hooks` uses it as its default port too. | `4517` |
+| `CREW_COTTAGE_HOME` | environment | Data directory. `npm run record-fixtures` reads its input from here. | `~/.crew-cottage` |
+| `CREW_COTTAGE_RECORD` | environment | Set to `1` to also write every raw hook payload to `raw-events.jsonl`. | off |
+| `--port N` | `bin/hooks.js` | Port written into the hook URL (1 to 65535). | `CREW_COTTAGE_PORT` or `4517` |
+| `--dry-run` | `bin/hooks.js` | Show the result, change nothing. | off |
+| `?hour=N` | page URL | Pretend it is hour `N` (0 to 23) in Toronto. Useful for seeing day, twilight and night. | real time |
+| `?demo=1` | page URL | Play a scripted demo instead of connecting to the server. | off |
+| `?procedural=1` | page URL | Ignore any art and audio assets and draw everything procedurally. | off |
+
+If you change the server port, run `npm run hooks -- --port N` so the hooks point at it.
+
+## Data and privacy
+
+Everything stays on your machine. The server listens on `127.0.0.1` only, and refuses requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. It also refuses any request that carries an `Origin` header, so a web page cannot post to it.
+
+Data lives in `~/.crew-cottage` (or `CREW_COTTAGE_HOME`). The folder is created with mode `0700` and the files with `0600`.
+
+| File | What it holds |
+| --- | --- |
+| `state.json` | Sessions, runs, today's board, up to 50 history entries per desk (the newest 5 keep full output, up to 20,000 characters), and the log. |
+| `state.corrupt-<ms>.json` | A `state.json` that could not be read. It is set aside and the newest 3 are kept. |
+| `state.schema-<n>-<ms>.json` | A `state.json` from a different schema version, set aside. |
+| `raw-events.jsonl` | Raw hook payloads, one per line. Only written when `CREW_COTTAGE_RECORD=1`. Not redacted. Rotates to `raw-events.1.jsonl` at 20 MiB, keeping one older file. |
+
+The caps are 20 sessions and 200 runs. Raw recording is off unless you turn it on.
+
+Hook text is treated as untrusted. The server trims each string, strips control characters and checks ids against a strict pattern. The snapshot replaces anything that looks like a file path with `[path]`. The page writes text with `textContent` and canvas text only, never as HTML. Hook bodies are capped at 1 MiB and must be `application/json`.
+
+## Art and audio
+
+Art and audio files are optional. Without them, the whole office is drawn in code and sounds are synthesized in the browser. There are no art or audio files in this repo yet: `public/assets/` holds only its own README.
+
+To add art or music, drop a `manifest.json` and the files it lists into `public/assets/`. The manifest contract, the tile sizes and the audio rules are in [public/assets/README.md](public/assets/README.md). Check your work with:
+
+```
+npm run check-assets
+```
+
+Without a manifest it prints "no assets, procedural fallback in use". Each missing or broken image or sound falls back on its own. Add `?procedural=1` to the page URL to ignore the manifest entirely.
+
+## Tests
+
+```
+npm test
+```
+
+This runs Node's built-in test runner on everything in `test/`. No setup needed.
+
+The fixture replay (`test/fixtures.test.js`) feeds recorded-style event streams from `test/fixtures/*.jsonl` through the real `normalize`, `reduce` and `snapshot` code, one event at a time. After each event it checks the snapshot's shape and that it leaks no path or output. Scenarios include parallel runs, handbacks, notifications, two sessions, Codex results (success, failure, stale, invalid), lost and revived runs, a day rollover and a server restart.
+
+To record fixtures from your own sessions:
+
+1. Start the server with `CREW_COTTAGE_RECORD=1 npm start` and use Claude Code as usual.
+2. Run `npm run record-fixtures`. By default it reads `raw-events.jsonl` from the data directory and writes one `recorded-N.jsonl` per session into `test/fixtures/recorded/`.
+3. Options: `--in <file>`, `--out <dir>` and `--max N` (stop after N events). It will not overwrite existing `recorded-N.jsonl` files, so use a new `--out` or delete the old ones.
+
+The recorder redacts as it writes. Home paths and your user name become `/home/user` and `user`, ids become `sess-1` and similar, secrets become `<secret>`, and free text becomes `<redacted:N>`, where N is its length. It then runs a privacy check, and deletes the new files and stops if it finds your home path, your user name or a secret-looking string. Still, look at a fixture before you commit it.
+
+## Accessibility
+
+- The crew list is keyboard friendly. Tab into it, then use Up and Down to move between people, Home and End to jump to the first and last, and Enter or Space to select.
+- The selected person is marked with `aria-pressed` and `aria-current`. "Today's board" and "Sound" are real buttons with `aria-pressed`.
+- With reduced motion turned on in your system settings, people do not walk or bob, and the scene redraws only when something changes. CSS transitions are off.
+
+## Project layout
+
+```
+server.js            HTTP server: /hook, /events (SSE), /api/*, static files
+bin/
+  hooks.js           install or remove the Claude Code hooks (npm run hooks / unhooks)
+  record-fixtures.js turn a raw recording into redacted test fixtures
+  check-assets.js    validate public/assets (manifest, PNGs, palette, audio)
+lib/
+  constants.js       timeouts, caps and limits
+  roster.js          the crew: ids, labels, models, props
+  hooks-config.js    pure logic for editing settings.json hooks
+  normalize.js       raw hook payload -> small cleaned event; Codex command parsing
+  reducer.js         the state machine (events and ticks -> new state)
+  snapshot.js        state -> the view sent to the browser
+  state.js           wires normalize, reduce, store, watcher and timers
+  store.js           save, load and recover state.json; raw event log
+  codex-watcher.js   polls Codex result files
+  redact.js          redaction used by record-fixtures
+  time.js            day key on the Toronto clock
+public/
+  index.html, style.css   the page
+  game.js            canvas renderer and page wiring
+  anim.js            animation model: layout, walking, poses
+  panel.js           side panel: roster, detail, board, log
+  audio.js           sound toggle and synthesized effects
+  assets.js          manifest loader and validator
+  demo.js            scripted frames for ?demo=1
+  assets/            optional art and audio (see its README)
+test/                node:test suites, fixtures and replay helpers
+docs/DESIGN.md       event model and state machine design
+```
+
+## Limitations
+
+- No hook fires when a background shell ends. Codex completion relies on the result file, and Codex gets a longer "lost" timeout (2 hours) for the same reason.
+- Codex jobs are recognized only by a Bash command that runs `codex.sh` or `task.sh`. A `task.sh` job needs `--cwd` and a prompt ending in `.md`. A path with a shell variable in it cannot be resolved, so no result file is watched for that run.
+- Some payload details are not documented by Claude Code and are listed in section 11 of [docs/DESIGN.md](docs/DESIGN.md). Checked against a real recording on 2026-12-15: subagent events carry the parent's `session_id`, and a subagent's report arrives through a `SubagentHandback` tool call. Not yet seen in a recording: `PostToolUseFailure` for a failed Agent call (if it does not fire, that run goes "lost"), and a notification that carries an agent id (if it never does, alerts land on Kasey).
+- Agents with no agent type are treated as internal and are not drawn.
+- The day, the clock and the board are tied to Toronto time. The only way to change that is to edit `TZ` in `lib/constants.js`, and the page has its own copy in `public/game.js`.
+- It shows what hooks report. It can show a run as "lost" when the agent is only quiet, and it cannot tell you why.
+- The raw recording is not redacted. Keep `raw-events.jsonl` private.
+- Only one server per port, and one data directory per server.

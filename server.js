@@ -45,6 +45,38 @@ function createServer(options = {}) {
     for (const client of clients) client.write(update)
   })
 
+  function subscribe(res) {
+    let blocked = false, pending = null, timeout
+    function write(frame) {
+      if (blocked) {
+        pending = frame
+        return
+      }
+      if (res.write(frame) === false) {
+        blocked = true
+        timeout = timers.setTimeout(() => res.destroy(), 60000)
+      }
+    }
+    const client = { write, end: () => blocked ? res.destroy() : res.end() }
+    clients.add(client)
+    const heartbeat = timers.setInterval(() => {
+      if (!blocked) write(': heartbeat\n\n')
+    }, 20000)
+    res.on('drain', () => {
+      timers.clearTimeout(timeout)
+      blocked = false
+      const frame = pending
+      pending = null
+      if (frame) write(frame)
+    })
+    res.on('close', () => {
+      timers.clearInterval(heartbeat)
+      timers.clearTimeout(timeout)
+      clients.delete(client)
+    })
+    write(message())
+  }
+
   function hook(req, res) {
     function acknowledge() {
       if (!res.writableEnded) res.writeHead(200, { 'Content-Length': 0 }).end()
@@ -73,8 +105,15 @@ function createServer(options = {}) {
       } catch {
         return acknowledge()
       }
-      acknowledge()
-      state.applyEvent(payload)
+      const applied = state.applyEvent(payload)
+      if (payload?.hook_event_name !== 'PreToolUse' || payload.tool_name !== 'Bash') return acknowledge()
+      // A resume can truncate a previous result as soon as we acknowledge.
+      const timeout = timers.setTimeout(acknowledge, 300)
+      function finish() {
+        timers.clearTimeout(timeout)
+        acknowledge()
+      }
+      applied.then(finish, finish)
     })
   }
 
@@ -95,14 +134,7 @@ function createServer(options = {}) {
     if (url === '/api/roster') return json(res, roster)
     if (url === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
-      clients.add(res)
-      res.write(message())
-      const timer = timers.setInterval(() => res.write(': heartbeat\n\n'), 20000)
-      res.on('close', () => {
-        timers.clearInterval(timer)
-        clients.delete(res)
-      })
-      return
+      return subscribe(res)
     }
     serveFile(url, res)
   })

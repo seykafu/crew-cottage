@@ -50,6 +50,13 @@ test('session recording offsets, event limit, readback and removal on unsafe str
   assert.deepEqual(read(1).map(x=>x.at),[0,200])
   assert.deepEqual(read(2).map(x=>x.at),[0])
   assert.equal(read(1)[0].payload.prompt,'<redacted:7>')
+  assert.equal(record({input,out,max:1,home,username:'someone'}),1)
+  assert.deepEqual(read(1).map(x=>x.at),[0,200])
+  assert.deepEqual(read(3).map(x=>x.at),[0])
+  fs.unlinkSync(path.join(out,'recorded-2.jsonl'))
+  assert.equal(record({input,out,max:2,home,username:'someone'}),2)
+  assert.deepEqual(read(2).map(x=>x.at),[0])
+  assert.deepEqual(read(4).map(x=>x.at),[0])
   // Keys are preserved, so a private key name must still fail readback.
   rows[1].payload.someone = 'private'
   write()

@@ -282,12 +282,15 @@ export function createPanel({ people, loadHistory, drawIcon, onSelect }) {
     onSelect?.()
   }
 
+  const revision = () => selected === 'visitor' ? snapshot.visitorRev : actorOf(selected)?.rev
+
   // effects: the effects that start with this snapshot (already filtered by the cursor).
   function update(next, effects) {
+    const previous = revision(), epoch = snapshot.epoch
     snapshot = record(next)
     show()
     const finished = list(effects).some(e => record(e).t === 'done' && record(e).actor === selected)
-    if (finished && view === 'actor') refresh()
+    if (view === 'actor' && (finished || previous !== revision() || epoch !== snapshot.epoch)) refresh()
   }
 
   select('kasey')

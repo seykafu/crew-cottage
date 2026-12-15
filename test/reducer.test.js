@@ -156,3 +156,108 @@ test('late completion failures never subtract another day’s count', () => {
   assert.equal(s.history.builder[1].ok,false)
   assert.equal(s.board.counts.builder,1)
 })
+
+test('busy sessions and working runs have hard caps and admit new launches', () => {
+  const send = machine()
+  for (let i = 0; i < C.MAX_SESSIONS; i++) send('UserPromptSubmit',{session_id:'s'+i},i)
+  send('UserPromptSubmit',{session_id:'s0'},30)
+  const s = send('UserPromptSubmit',{session_id:'new'},31)
+  assert.equal(Object.keys(s.sessions).length,C.MAX_SESSIONS)
+  assert.ok(s.sessions.new && !s.sessions.s1)
+  assert.equal(s.log[0].kind,'dropped')
+  let state = initialState(0)
+  for (let i = 0; i <= C.MAX_RUNS; i++) {
+    state = reduce(state,normalize({session_id:'s',hook_event_name:'SubagentStart',...agent,agent_id:'a'+i}),i)
+  }
+  assert.equal(Object.keys(state.runs).length,C.MAX_RUNS)
+  assert.ok(!state.runs.r1 && state.index.agent['s|a'+C.MAX_RUNS])
+  assert.equal(state.log[0].kind,'dropped')
+  const next = reduce(state,normalize({session_id:'s',hook_event_name:'PreToolUse',...call}),300)
+  assert.ok(next.index.tool['s|t'])
+})
+
+test('conflicting post before second start keeps activity with the first agent', () => {
+  const send = machine()
+  send('PreToolUse',call)
+  send('PreToolUse',{...call,tool_use_id:'two',tool_input:{...call.tool_input,description:'second'}})
+  send('SubagentStart',agent)
+  send('PreToolUse',{...agent,tool_name:'Read'})
+  send('PostToolUse',{...call,tool_response:{agentId:'b',status:'async_launched'}})
+  const s = send('PostToolUse',{...response,tool_use_id:'two'})
+  const a = s.runs[s.index.agent['s|a']], b = s.runs[s.index.agent['s|b']]
+  assert.equal(a.tool?.name,'Read')
+  assert.equal(a.title,'second')
+  assert.equal(b.toolCount,0)
+  assert.equal(b.toolUseId,'t')
+})
+
+test('superseded posts cannot reclaim a path or return after its owner finishes', () => {
+  const send = machine()
+  send('PreToolUse',bash)
+  send('PreToolUse',{...bash,tool_use_id:'new'})
+  const post = {...bash,tool_input:{...bash.tool_input,run_in_background:true}}
+  assert.equal(selectWatchJobs(send('PostToolUse',post)).length,1)
+  const s = send('PostToolUse',{...post,tool_use_id:'unknown'})
+  assert.equal(selectWatchJobs(s).length,1)
+  const {serialize,deserialize} = require('../lib/store')
+  const restored = deserialize(serialize(s,1),1).state
+  const done = reduce(restored,{t:'codex.result',runId:'r2',outcome:'done'},2)
+  assert.equal(selectWatchJobs(reduce(done,normalize({...post,session_id:'s',hook_event_name:'PostToolUse'}),3)).length,0)
+})
+
+test('unresolved background jobs match only their shell command', () => {
+  const send = machine()
+  for (const id of ['a','b']) send('PreToolUse',{...bash,tool_use_id:id,
+    tool_input:{command:'codex.sh $TMP/'+id+'.md',run_in_background:true}})
+  const s = send('Stop',{background_tasks:[{type:'shell',command:'codex.sh $TMP/a.md',status:'done'}]})
+  assert.equal(s.board.counts.codex,1)
+  assert.equal(s.runs.r2.state,'working')
+})
+
+test('type-only elicitation completion and response clear the matching agent', () => {
+  const send = machine()
+  send('SubagentStart',agent)
+  for (const kind of ['elicitation_complete','elicitation_response']) {
+    send('Notification',{agent_type:agent.agent_type,notification_type:'elicitation_dialog'})
+    assert.equal(send('Notification',{agent_type:agent.agent_type,notification_type:kind}).runs.r1.alert,null)
+  }
+})
+
+test('late failure corrects board after history eviction and restart', () => {
+  const send = machine()
+  for (let i=0;i<=C.HISTORY_MAX;i++) send('PostToolUse',{...call,tool_use_id:'t'+i,
+    tool_response:{agentId:'a'+i,status:'completed'}})
+  const {serialize,deserialize} = require('../lib/store')
+  const s = deserialize(serialize(send('tick'),1),1).state
+  const failure = normalize({...call,tool_use_id:'t0',session_id:'s',hook_event_name:'PostToolUseFailure'})
+  assert.equal(reduce(reduce(s,failure,2),failure,3).board.counts.builder,C.HISTORY_MAX)
+})
+
+test('actor and visitor history revisions track corrections without extra done effects', () => {
+  const {snapshot} = require('../lib/snapshot')
+  const send = machine()
+  const rev = s => snapshot(s,0).actors.find(a=>a.key==='builder').rev
+  const first = send('PostToolUse',{...call,tool_response:{agentId:'a',status:'completed'}})
+  const corrected = send('SubagentStop',{...agent,last_assistant_message:'better'})
+  const failed = send('PostToolUseFailure',call)
+  assert.ok(rev(first)>0 && rev(corrected)>rev(first) && rev(failed)>rev(corrected))
+  assert.equal(failed.effects.filter(e=>e.t==='done').length,1)
+  send('SubagentStart',{agent_id:'v',agent_type:'other'})
+  const visitor = send('SubagentStop',{agent_id:'v',agent_type:'other'})
+  assert.ok(snapshot(visitor,0).visitorRev>0)
+  assert.equal(rev(visitor),rev(failed))
+})
+
+test('admitting a new session at both caps drops only the least active session and its work', () => {
+  let s = initialState(0)
+  function start(i,sid) {
+    s = reduce(s,normalize({...agent,agent_id:'a'+i,session_id:sid,hook_event_name:'SubagentStart'}),i)
+  }
+  for (let i=0;i<C.MAX_RUNS;i++) start(i,'s'+(i%C.MAX_SESSIONS))
+  s = reduce(s,normalize({session_id:'s0',hook_event_name:'UserPromptSubmit'}),C.MAX_RUNS)
+  start(C.MAX_RUNS+1,'new')
+  assert.ok(s.sessions.new && !s.sessions.s1)
+  assert.ok(s.runs.r1)
+  assert.ok(Object.values(s.runs).every(r=>s.sessions[r.sid]))
+  assert.ok(s.log.some(x=>x.sid==='s1' && x.kind==='dropped'))
+})

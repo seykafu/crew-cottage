@@ -318,3 +318,23 @@ test('advance is pure and shrugs off junk', () => {
     assert.deepEqual(Object.keys(scene.actors).filter(key => key !== 'writer'), [])
   }
 })
+
+test('fast handoff completion leaves another working writer visible', () => {
+  const writers = ids => snapshot({actors:[actor('writer',{status:'working',count:ids.length,runs:ids.map(id=>({id}))})]})
+  const start = advance(null,writers(['r1','r2']),[{t:'handoff',from:'kasey',to:'writer',runId:'r2'}],10)
+  const scene = advance(start,writers(['r1']),[{t:'done',actor:'writer',runId:'r2',ok:true}],10)
+  assert.equal(scene.actors.writer.status,'working')
+})
+
+test('epoch change discards walking scene, celebrations and queued effects', () => {
+  const source = require('node:fs').readFileSync(require.resolve('../public/game.js'),'utf8')
+  const handoff = {t:'handoff',from:'kasey',to:'writer',runId:'r1'}
+  const context = {effectsCursor, cursor:{epoch:1,lastEffectId:1}, panel:null, queued:[handoff],
+    scene:advance(null,snapshot(),[handoff,handoff,{t:'done',actor:'writer',ok:true}],50),
+    tick() { context.scene = advance(context.scene,context.snapshot,context.queued,0) }}
+  assert.ok(context.scene.kasey.job)
+  require('node:vm').runInNewContext(source.match(/function receive\(value\) \{[\s\S]*?\n\}/)[0],context)
+  const next = snapshot({epoch:2})
+  context.receive(next)
+  assert.deepEqual(context.scene,advance(null,next,[],0))
+})

@@ -47,3 +47,14 @@ test('sync retains memo, reads only fresh data, drops settled jobs', async () =>
   assert.equal(results[1].outcome,'missing')
   watcher.stop()
 })
+
+test('pre-launch polling reads only the result about to be reused',async () => {
+  const paths = []
+  const fs = {async stat(path){ paths.push(path); return file }, async readFile(){ return '{}' }}
+  const watcher = createCodexWatcher({fs,now:()=>20,onResult(){}})
+  watcher.sync([job,{...job,runId:'r2',resultPath:'/other'}])
+  await watcher.poll('/other')
+  assert.deepEqual(paths,['/other'])
+  await watcher.poll()
+  assert.deepEqual(paths,['/other','/file'])
+})

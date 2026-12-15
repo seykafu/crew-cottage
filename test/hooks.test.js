@@ -175,3 +175,24 @@ test('uninstall does not reformat unrelated settings', t => {
   assert.equal(read(), original)
   assert.deepEqual(backups(), [])
 })
+
+test('uninstall with no settings leaves the directory absent', t => {
+  const {dir,run} = fixture(t,null)
+  assert.equal(run('uninstall').status,0)
+  assert.equal(fs.existsSync(dir),false)
+})
+
+test('both CLIs work without util.parseArgs', t => {
+  const {dir} = fixture(t,null)
+  const home = path.dirname(dir)
+  const input = path.join(home,'raw')
+  fs.writeFileSync(input,'')
+  const preload = path.join(home,'preload.js')
+  fs.writeFileSync(preload,"require('node:util').parseArgs=undefined")
+  for (const [script,...args] of [['hooks','install','--dry-run','--port=4567'],
+    ['record-fixtures','--in',input,'--out',home,'--max=1']]) {
+    const result = spawnSync(process.execPath,['-r',preload,
+      path.join(__dirname,'../bin/'+script+'.js'),...args],{env:{...process.env,HOME:home},encoding:'utf8'})
+    assert.equal(result.status,0,result.stderr)
+  }
+})
