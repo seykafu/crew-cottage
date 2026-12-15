@@ -183,3 +183,9 @@ them.
 `dog` is the office dog, lying down, seen like the cat: from the front and a little
 above. It lies with its feet toward the viewer and may face either way. Its base
 is the floor tile from (112, 192) to (128, 208).
+
+The cat and the dog move a little now and then (an ear, a stretch, a wagging tail, a
+lifted head). The page does that by shifting pixels of these two frames, so it needs to
+know where things are on them: `layout.cat` (`ear`, `seam`) and `layout.optional.dog`
+(`tail`, `seam`) in `public/anim.js`, measured in logical pixels from each frame's top
+left. Redraw either animal and those numbers want measuring again.

@@ -12,6 +12,8 @@ test('demo script: ordered frames that play through the cursor and the scene', (
   const seen = { tools: new Set(), labels: new Set(), x2: false, lost: false, kaseyAlert: false, cleared: false, visitor: false, walked: false, visitorWalked: false }
   // The story of the meeting table, in the order it has to be told.
   const story = []
+  // The whimsy the loop shows off: idle gags, the three ways of working, and the flourishes.
+  const whimsy = { gags: new Set(), phases: new Set(), thoughts: new Set(), motes: new Set(), most: 0, aha: false }
   const tell = (what, when) => { if (when && !story.includes(what)) story.push(what) }
   for (const frame of frames) {
     assert.ok(frame.at >= at && frame.at < duration)
@@ -50,6 +52,22 @@ test('demo script: ordered frames that play through the cursor and the scene', (
       seen.visitor = seen.visitor || scene.visitors.some(v => v.mode === 'stay' && v.bubble)
       if (seen.kaseyAlert && !scene.kasey.alert) seen.cleared = true
       seen.kaseyAlert = seen.kaseyAlert || scene.kasey.alert
+      let gags = scene.kasey.gag ? 1 : 0
+      if (scene.kasey.gag) whimsy.gags.add('kasey ' + scene.kasey.gag.name)
+      for (const [key, actor] of Object.entries(scene.actors)) {
+        if (actor.gag) {
+          gags++
+          whimsy.gags.add(key + ' ' + actor.gag.name)
+          assert.equal(actor.where, 'table')
+        }
+        if (actor.phase) whimsy.phases.add(key + ' ' + actor.phase)
+        if (actor.thought) whimsy.thoughts.add(actor.thought.kind)
+        whimsy.aha = whimsy.aha || (scene.crew[key].ahaAt != null && scene.t - scene.crew[key].ahaAt < anim.AHA_MS)
+      }
+      for (const visitor of scene.visitors) if (visitor.phase) whimsy.phases.add('visitor ' + visitor.phase)
+      for (const mote of scene.particles) whimsy.motes.add(mote.kind)
+      whimsy.most = Math.max(whimsy.most, scene.particles.length)
+      assert.ok(gags <= 2, 'never more than two gags at once')
     }
     at = frame.at
     assert.equal(frame.snapshot.now, base + frame.at)
@@ -77,7 +95,30 @@ test('demo script: ordered frames that play through the cursor and the scene', (
   assert.deepEqual(scene.visitors, [])
   for (const [key, actor] of Object.entries(scene.actors)) assert.equal(actor.where, key === 'researcher' ? 'desk' : 'table', key)
   const last = frames.at(-1)
-  assert.equal(last.snapshot.board.total, 4)
+  assert.equal(last.snapshot.board.total, 5)
+  // A few idle gags, each way of working, a tool's sparkle and a finish with confetti.
+  assert.ok(whimsy.gags.size >= 5, 'idle gags in the loop: ' + [...whimsy.gags])
+  assert.ok([...whimsy.gags].some(gag => gag.startsWith('kasey ')), 'one of them is Kasey\'s')
+  for (const phase of ['writer tool', 'writer thinking', 'researcher tool', 'researcher waiting', 'deep-researcher tool', 'codex thinking', 'visitor tool']) {
+    assert.ok(whimsy.phases.has(phase), phase)
+  }
+  assert.deepEqual([...whimsy.thoughts].sort(), ['think', 'wait'])
+  for (const kind of ['fleck', 'page', 'star', 'glyph', 'confetti']) assert.ok(whimsy.motes.has(kind), kind + ' motes')
+  assert.equal(whimsy.aha, true, 'a tool finished with a sparkle')
+  assert.ok(whimsy.most <= anim.MAX_PARTICLES)
+  // And the same loop in a calm room shows none of it.
+  let calm = null, calmCursor = null
+  for (const frame of frames) {
+    const step = anim.effectsCursor(calmCursor, frame.snapshot)
+    calmCursor = step.cursor
+    calm = anim.advance(calm, frame.snapshot, step.play, 0, false, undefined, true)
+    const until = frames[frames.indexOf(frame) + 1]?.at ?? duration
+    for (let t = frame.at; t < until; t += 50) {
+      calm = anim.advance(calm, frame.snapshot, [], 50, false, undefined, true)
+      assert.equal(calm.particles.length, 0)
+      assert.ok(!calm.kasey.gag && Object.values(calm.actors).every(actor => !actor.gag && !actor.tweak && !actor.thought))
+    }
+  }
   assert.equal(last.history.writer[0].output.startsWith('README updated.'), true)
   assert.equal(last.history.codex[0].ok, false)
   assert.equal(last.snapshot.actors.find(actor => actor.key === 'researcher').status, 'lost')
