@@ -4,16 +4,19 @@
 
   const ids = ['kasey', 'builder', 'writer', 'researcher', 'deep-researcher', 'artist', 'composer', 'codex', 'visitor']
   const poses = ['walk_down', 'walk_up', 'walk_left', 'walk_right', 'idle', 'sit', 'celebrate']
-  // Logical footprints, including transparent padding.
+  // Logical footprints, including transparent padding. `table` is no longer drawn.
   const tiles = {
     floor: [16, 16], wall: [16, 48], window_day: [46, 35], window_night: [46, 35],
-    desk: [60, 24], chair: [16, 16], table: [88, 24], corkboard: [76, 33], chalkboard: [53, 32],
-    rug: [134, 57], plant: [19, 27], lamp_on: [13, 18], lamp_off: [13, 18], cat: [23, 14],
+    desk: [60, 24], chair: [16, 16], table: [88, 24], corkboard: [76, 33], chalkboard: [88, 34],
+    rug: [192, 92], plant: [19, 27], lamp_on: [13, 18], lamp_off: [13, 18], cat: [23, 14],
     door: [28, 42], prop_monitor: [17, 15], prop_typewriter: [17, 16], prop_books: [17, 13],
     prop_candle_globe: [48, 17], prop_easel: [17, 24], prop_keyboard: [18, 10], prop_terminal: [17, 15],
+    meeting_table: [144, 72], meeting_gate: [24, 26],
     lantern: [12, 18], shoji: [32, 40], bonsai: [16, 16], tea_set: [16, 10],
-    scroll: [14, 30], coat_rack: [14, 34], umbrella_stand: [10, 16]
+    scroll: [14, 30], coat_rack: [14, 34], umbrella_stand: [10, 16], dog: [24, 18]
   }
+  // Footprints from before the room grew. Art made to them is still accepted (see the README).
+  const older = { chalkboard: [53, 32], rug: [134, 57] }
   const sounds = ['music', 'handoff', 'done', 'alert', 'footstep']
   const record = v => v !== null && typeof v === 'object' && !Array.isArray(v)
   function validPath(path, audio = false) {
@@ -23,9 +26,9 @@
   }
 
   function validate(raw, { inspectImage } = {}) {
-    const errors = [], characters = {}, audio = {}, palette = [], frames = {}
+    const errors = [], characters = {}, audio = {}, palette = [], frames = {}, outdated = []
     const scale = raw?.scale === undefined ? 1 : raw.scale
-    const result = { scale: 1, errors, characters, audio, palette, tiles: { frames } }
+    const result = { scale: 1, errors, characters, audio, palette, outdated, tiles: { frames } }
     if (!record(raw) || raw.version !== 1 || ![1, 2].includes(scale) || raw.tile !== 16 * scale) {
       errors.push('Expected manifest version 1, scale 1 or 2 and tile 16 × scale')
       return result
@@ -91,7 +94,12 @@
       if (raw.tiles?.frames === undefined) errors.push('Missing tiles.frames')
       const inspect = result.tiles.image ? inspectImage?.(result.tiles.image) : null
       for (const [name, value] of entries(raw.tiles?.frames, 'tiles.frames', Object.keys(tiles))) {
-        const [w, h] = tiles[name]
+        let [w, h] = tiles[name]
+        const was = older[name]
+        if (was && Array.isArray(value) && value[2] === was[0] * scale && value[3] === was[1] * scale) {
+          [w, h] = was
+          outdated.push(name + ' is ' + w + 'x' + h + ', now ' + tiles[name].join('x'))
+        }
         frames[name] = rect(value, name, w * scale, h * scale)
         inspect?.(name, frames[name])
       }

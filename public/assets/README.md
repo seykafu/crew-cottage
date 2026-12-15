@@ -46,8 +46,8 @@ Replace the rectangles and palette with the actual sheet coordinates and colours
 ```
 
 - The optional top-level `scale` is 1 (default) or 2. Set `tile` to 16 × scale.
-  The room stays 320×208 logical pixels on a 640×416 canvas. Each scale-2 source
-  pixel maps to one backing pixel at normal sprite size.
+  The room is 400×272 logical pixels (25×17 tiles of 16) on an 800×544 canvas.
+  Each scale-2 source pixel maps to one backing pixel at normal sprite size.
 - Include version, tile and palette. Characters, tiles and audio are independent
   optional sections. Omit individual characters, tiles or sounds as needed.
   An unavailable image, animation or invalid frame leaves the matching drawing
@@ -79,27 +79,28 @@ Replace the rectangles and palette with the actual sheet coordinates and colours
 
 Sizes are exact logical widths and heights, including shadows and transparent gaps.
 Multiply both dimensions by `scale` for the PNG rectangle. For example, a scale-2
-window is 92×70 source pixels. Placements use the top-left corner. Floor and
-wall repeat across their areas. Keep labels, counts, speech, status marks, evening
-tint and lamp glow out of the art.
+window is 92×70 source pixels. Placements use the top-left corner in logical
+pixels. Floor and wall repeat across their areas. Keep labels, counts, speech,
+status marks, evening tint and lamp glow out of the art.
 
 | Frame | Pixels | Placement |
 | --- | --- | --- |
-| floor | 16×16 | Repeat over 320×160 below the wall |
-| wall | 16×48 | Repeat horizontally over 320×48, including trim |
-| window_day | 46×35 | Include sill and curtains, also used at twilight |
+| floor | 16×16 | Repeat over 400×224 below the wall |
+| wall | 16×48 | Repeat horizontally over 400×48, including trim |
+| window_day | 46×35 | (16, 6) and (326, 6). Include sill and curtains, also used at twilight |
 | window_night | 46×35 | Same footprint as day |
-| desk | 60×24 | Regular and hot desks with shadow, omit mug and props |
+| desk | 60×24 | Eight desks, regular and hot, with shadow; omit mug and props |
 | chair | 16×16 | Behind each occupant |
-| table | 88×24 | Kasey's wide desk with shadow, omit accessories |
-| corkboard | 76×33 | Include notes |
-| chalkboard | 53×32 | Leave interior blank for live counts |
-| rug | 134×57 | Include fringe |
+| meeting_table | 144×72 | (128, 134). The octagon meeting table, see below |
+| meeting_gate | 24×26 | (188, 180). The flap that closes the table's gateway, see below |
+| corkboard | 76×33 | (166, 6). Include notes |
+| chalkboard | 88×34 | (70, 5). Leave the slate blank for live counts, see below |
+| rug | 192×92 | (104, 130), under the meeting table. Include fringe |
 | plant | 19×27 | Include pot |
 | lamp_on | 13×18 | Night and twilight |
 | lamp_off | 13×18 | Day |
-| cat | 23×14 | Include bed |
-| door | 28×42 | Include frame |
+| cat | 23×14 | (370, 116). Include bed |
+| door | 28×42 | (282, 6). Include frame |
 | prop_monitor | 17×15 | Builder |
 | prop_typewriter | 17×16 | Writer, including paper |
 | prop_books | 17×13 | Researcher, including magnifier |
@@ -107,18 +108,78 @@ tint and lamp glow out of the art.
 | prop_easel | 17×24 | Artist |
 | prop_keyboard | 18×10 | Composer |
 | prop_terminal | 17×15 | Codex |
+| table | 88×24 | No longer drawn (the old farmhouse table). Still accepted |
+
+Two footprints changed when the room grew. Art made to the old size still passes
+the checker, which prints an `older footprint` note for it.
+
+| Frame | Old size | What happens to old art |
+| --- | --- | --- |
+| chalkboard | 53×32 | Drawn, centred in the space of the new board. Its slate is 47×22 at (3, 3) |
+| rug | 134×57 | Not drawn: it would lie hidden under the table. The procedural rug shows instead |
+
+### Meeting table
+
+The table is an octagonal ring seen from the front and above, like the desks. Kasey
+stands in the hole in its middle; the crew stand round it, one at each of seven
+sides; the eighth side, nearest the viewer, is a gateway closed by a flap.
+
+`meeting_table`, 144×72, coordinates from the frame's top left:
+
+- The top is an octagon 144 wide and 62 tall (rows 0 to 61) whose four corners are
+  cut 42 across and 18 down: its far edge runs from x 42 to 102 on row 0, its two
+  ends are vertical from row 18 to row 44, its near edge runs from x 42 to 102 on
+  row 61.
+- Below the three near edges the front of the table shows, 10 tall (down to row 71).
+- The hole is an octagon from x 40 to 104 and from row 19 to row 45, corners cut 12
+  across and 6 down. Its upper 10 rows show the inner face of the far rim. Below
+  that it is transparent: the rug shows through and Kasey stands there.
+- The gateway is transparent from x 60 to 84, from row 46 to the bottom. Draw the
+  two cut ends of the rim on either side of it.
+- The renderer draws the frame in two layers: rows 0 to 45 behind Kasey and rows 46
+  to 71 in front of him. So the hole's near edge must be on row 46, and nothing on
+  rows 0 to 45 may belong in front of someone standing in the hole.
+- Leave the top clear. Papers fly across it and Kasey's list of projects is drawn
+  over the far side.
+
+`meeting_gate`, 24×26, fills the gateway exactly (frame x 60 to 84, rows 46 to 71):
+
+- Rows 0 to 15 are the flap's top, level with the table top. Rows 16 to 25 are its
+  front.
+- It is drawn in front of Kasey while he is in the hole, and not at all while he is
+  out: there is no open-flap frame.
+- Keep the front plain. Kasey's name plate is written over it.
+
+One frame cannot do both jobs: with the gateway painted shut in `meeting_table`,
+Kasey would walk through a closed flap. Without `meeting_gate` the flap is
+procedural; without `meeting_table` the whole table is, flap included.
+
+### Chalkboard
+
+`chalkboard` is 88×34. The slate is the 82×24 rectangle at (3, 3) from the frame's
+top left: x 3 to 84, rows 3 to 26. Keep it one plain colour with no marks. Frame,
+chalk tray, chalk and duster go outside it; the tray belongs on rows 27 to 33.
+The renderer writes "Today", the total and one count per desk in chalk on the
+slate, one pixel in from its edge, and never outside it.
 
 ## Optional decor
 
-Each item appears only when its tile is available. The renderer adds a stand
-under each tabletop item. Include only the object in those frames.
+Each item appears only when its tile is available: there is no procedural stand-in.
+The renderer adds a stand under each tabletop item. Include only the object in
+those frames. Floor items block the tile under their base, so nobody walks through
+them.
 
 | Frame | Logical size | Placement (logical x, y) |
 | --- | --- | --- |
-| lantern | 12×18 | Ceiling trim beside the corkboard (206, 3) |
-| shoji | 32×40 | Left side of the floor between desk rows (34, 104) |
-| bonsai | 16×16 | Right side table (288, 100) |
-| tea_set | 16×10 | Right side table (304, 106) |
-| scroll | 14×30 | Left wall beside the window (0, 0) |
-| coat_rack | 14×34 | Left of the door (267, 26) |
-| umbrella_stand | 10×16 | Right of the door (310, 44) |
+| lantern | 12×18 | Ceiling trim between the corkboard and the door (249, 3) |
+| scroll | 14×30 | Left end of the wall beside the window (0, 0) |
+| coat_rack | 14×34 | Left of the door (264, 26) |
+| umbrella_stand | 10×16 | Right of the door (311, 44) |
+| shoji | 32×40 | Left wall between the artist's and the composer's desks (0, 168) |
+| bonsai | 16×16 | Right wall, side table (368, 180) |
+| tea_set | 16×10 | Right wall, side table (384, 186) |
+| dog | 24×18 | On the rug at the table's near left corner, beside the composer (106, 190) |
+
+`dog` is the office dog, lying down, seen like the cat: from the front and a little
+above. It lies with its feet toward the viewer and may face either way. Its base
+is the floor tile from (112, 192) to (128, 208).

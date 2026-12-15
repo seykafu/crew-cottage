@@ -572,12 +572,14 @@ From the snapshot:
 
 | Thing | Rule |
 |---|---|
-| Crew and Codex pose | `status`: `idle` at the desk; `handed` paper on the desk; `working` typing; `lost` slumped with "lost track" |
+| Crew and Codex place | `status` `idle`: standing at their own side of the octagon meeting table, facing the middle. Any other status: at their own desk |
+| Crew and Codex pose | at the desk: `handed` paper on the desk; `working` typing; `lost` slumped with "lost track" |
 | Bubble | `bubble.tool` + `bubble.detail`, or `bubble.text`; "thinking" when `working` with no tool |
 | Badge | `x<count>` when `count >= 2`; Codex name plate = `label` |
 | Alert mark | actor `alert`, or `kasey.sessions[].alert` on Kasey |
-| Kasey | seated at her desk; bubble lists `kasey.sessions[].project` (unique, in order), each marked busy/idle/alert |
+| Kasey | standing in the hole in the middle of the meeting table; bubble lists `kasey.sessions[].project` (unique, in order), each marked busy/idle/alert |
 | Visitors | present exactly when listed in `visitors`; `slot` 0 sits at the hot desk, slots 1 to 3 stand beside it, more show as `+N` |
+| Bubble, badge, helper | shown only while the crew member is at the desk; the alert mark shows wherever they are |
 | Board and panel | `board`, `log`, `actors[].latest`; full output from `/api/history` |
 
 From effects, as data in `public/anim.js` (no logic in the table; the player interprets it):
@@ -585,16 +587,21 @@ From effects, as data in `public/anim.js` (no logic in the table; the player int
 ```js
 export const sequences = {
   handoff: { when: e => e.from === 'kasey',
-             steps: [ { who: 'kasey', do: 'walk', to: e => e.to === 'visitor' ? 'hotdesk:' + e.slot : 'desk:' + e.to },
+             // Target at the table (or a visitor at the gate): Kasey stays in the hole, turns to that side
+             // and gives. Target already at its desk: he walks out through the gate, gives, and walks home.
+             steps: [ { who: 'kasey', do: 'walk', to: e => e.to === 'visitor' ? 'hotdesk:' + e.slot : 'desk:' + e.to,
+                        unless: 'the target is at the table' },
                       { who: 'kasey', do: 'give', ms: 400 },
-                      { who: 'kasey', do: 'walk', to: () => 'seat:kasey' } ],
+                      { who: 'kasey', do: 'walk', to: () => 'home' } ],
              hold: e => e.runId,        // the target keeps its previous pose until the 'give' step ends
              sound: 'paper' },
-  enter:   { steps: [ { who: e => 'visitor:' + e.runId, do: 'walk', from: () => 'door', to: e => 'hotdesk:' + e.slot } ],
+  enter:   { steps: [ { who: e => 'visitor:' + e.runId, do: 'walk', from: () => 'door', to: e => 'wait:' + e.slot },
+                      // waits at the gate for Kasey's handoff, if one is queued for this run
+                      { who: e => 'visitor:' + e.runId, do: 'walk', to: e => 'hotdesk:' + e.slot } ],
              hold: e => e.runId },      // the visitor is drawn by the sequence until it sits
   leave:   { steps: [ { who: e => 'visitor:' + e.runId, do: 'walk', from: e => 'hotdesk:' + e.slot, to: () => 'door' } ],
              ghost: true },             // the visitor is gone from the snapshot; the sequence draws it until the door
-  done:    { steps: [ { who: e => e.actor === 'visitor' ? 'visitor:' + e.runId : e.actor, do: 'celebrate', ms: 2000 } ],
+  done:    { steps: [ { who: e => e.actor === 'visitor' ? 'visitor:' + e.runId : e.actor, do: 'celebrate', ms: 1500 } ],
              sound: e => e.ok ? 'chime' : 'thud' },
   alert:   { steps: [ { who: e => e.target, do: 'bounce', ms: 600 } ], sound: 'bell' },
   footstep:{ sound: 'steps' }           // sound only; plays for the length of the walk it accompanies (`cause`)
@@ -604,8 +611,10 @@ export const sequences = {
 | Rule | Detail |
 |---|---|
 | Queues | one queue per `who`; Kasey's handoffs play in id order; if more than 3 are waiting, the oldest are skipped (pose jumps to the snapshot) |
-| Handoff with `from !== 'kasey'` | no walk; the paper just appears |
-| Reduced motion | skip every `steps`, `hold` and `ghost`; sounds still play unless muted |
+| Handoff with `from !== 'kasey'` | Kasey does not move; the paper just appears |
+| Table and desk | not an effect: when a crew member's shown status leaves `idle` it walks from its side of the table to its desk (carrying the paper) and sits; when it returns to `idle` it finishes any hop or puff at the desk, then walks back. A change of mind part way turns it round on the spot. A crew member first seen busy is already at the desk |
+| Footsteps | one `footstep` sound per 250 ms at most while Kasey, a visitor or a crew member is walking |
+| Reduced motion | skip every `steps`, `hold` and `ghost`, and every walk: crew are placed at the table or the desk, Kasey in the hole, visitors at the hot desk; sounds still play unless muted |
 | Stale or replayed effects | never played (5.1 cursor and `EFFECT_TTL_MS`) |
 | Unknown effect type | ignored |
 

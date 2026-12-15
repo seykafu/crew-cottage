@@ -127,3 +127,57 @@ test('checker rejects intermediate alpha', t => {
   write('tileset.png', png(16, 16, rows))
   assert.match(run().stderr, /alpha 0 or 255/)
 })
+
+test('checker accepts the meeting table tiles and the dog, and notes art made to an older footprint', t => {
+  const { write, run, manifest } = fixture(t)
+  const rows = Buffer.alloc((192 + 1) * 92)
+  rows[1] = 1
+  write('tileset.png', png(192, 92, rows, true))
+  manifest.tiles.frames = { floor: [0, 0, 16, 16], meeting_table: [0, 0, 144, 72], meeting_gate: [0, 0, 24, 26],
+    dog: [0, 0, 24, 18], chalkboard: [0, 0, 88, 34], rug: [0, 0, 192, 92], table: [0, 0, 88, 24] }
+  const fresh = run()
+  assert.equal(fresh.status, 0, fresh.stderr)
+  assert.doesNotMatch(fresh.stdout, /older footprint/)
+  manifest.tiles.frames.chalkboard = [0, 0, 53, 32]
+  manifest.tiles.frames.rug = [0, 0, 134, 57]
+  const old = run()
+  assert.equal(old.status, 0, old.stderr)
+  assert.match(old.stdout, /older footprint: chalkboard is 53x32, now 88x34/)
+  assert.match(old.stdout, /older footprint: rug is 134x57, now 192x92/)
+  manifest.tiles.frames.meeting_table = [0, 0, 112, 72]
+  manifest.tiles.frames.dog = [0, 0, 24, 19]
+  manifest.tiles.frames.meeting_gate = [176, 70, 24, 26]
+  const invalid = run()
+  assert.equal(invalid.status, 1)
+  assert.match(invalid.stderr, /meeting_table invalid rectangle \(expected 144x72\)/)
+  assert.match(invalid.stderr, /dog invalid rectangle \(expected 24x18\)/)
+  assert.match(invalid.stderr, /meeting_gate out of bounds/)
+})
+
+test('the shipped chalkboard art is plain slate wherever the counts are written', t => {
+  const dir = path.join(__dirname, '../public/assets')
+  let manifest
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+  } catch {
+    return t.skip('no manifest: the board is procedural')
+  }
+  const rect = manifest.tiles?.frames?.chalkboard
+  if (!rect) return t.skip('no chalkboard art: the board is procedural')
+  const { decode } = require('../bin/check-assets.js')
+  const { boardSlates } = require('../public/anim.js')
+  const scale = manifest.scale ?? 1
+  const slate = boardSlates[rect[2] / scale + 'x' + rect[3] / scale]
+  assert.ok(slate, 'the renderer knows the slate of a ' + rect[2] / scale + 'x' + rect[3] / scale + ' board')
+  const image = decode(fs.readFileSync(path.join(dir, manifest.tiles.image)), new Set())
+  const colours = new Map()
+  for (let y = slate.y * scale; y < (slate.y + slate.h) * scale; y++) {
+    for (let x = slate.x * scale; x < (slate.x + slate.w) * scale; x++) {
+      const colour = image.colorAt(rect[0] + x, rect[1] + y)
+      colours.set(colour, (colours.get(colour) ?? 0) + 1)
+    }
+  }
+  // One flat colour: no frame, chalk, duster or tray inside the rectangle the counts are laid out in.
+  assert.deepEqual([...colours.values()], [slate.w * slate.h * scale * scale], 'colours on the slate: ' + [...colours.keys()].join(' '))
+  assert.notEqual([...colours.keys()][0], null)
+})

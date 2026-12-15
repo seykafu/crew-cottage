@@ -10,6 +10,9 @@ test('demo script: ordered frames that play through the cursor and the scene', (
   let cursor = null, scene = null, at = 0
   const played = [], sounds = []
   const seen = { tools: new Set(), labels: new Set(), x2: false, lost: false, kaseyAlert: false, cleared: false, visitor: false, walked: false, visitorWalked: false }
+  // The story of the meeting table, in the order it has to be told.
+  const story = []
+  const tell = (what, when) => { if (when && !story.includes(what)) story.push(what) }
   for (const frame of frames) {
     assert.ok(frame.at >= at && frame.at < duration)
     const step = anim.effectsCursor(cursor, frame.snapshot)
@@ -23,6 +26,20 @@ test('demo script: ordered frames that play through the cursor and the scene', (
       scene = anim.advance(scene, frame.snapshot, [], 50, false)
       sounds.push(...scene.sounds.map(sound => sound.name))
       seen.walked = seen.walked || scene.kasey.pose === 'walk'
+      const crew = Object.values(scene.actors), job = scene.kasey.job
+      tell('everyone at the table', crew.length === 7 && crew.every(a => a.where === 'table') && !scene.gateOpen)
+      tell('a handoff across the table', job?.phase === 'give' && job.across && job.to === 'writer')
+      tell('the agent walks to its desk', scene.actors.writer.where === 'toDesk' && scene.actors.writer.carrying)
+      tell('and works there', scene.actors.writer.where === 'desk' && scene.actors.writer.pose === 'sit' && Boolean(scene.actors.writer.bubble))
+      tell('a second agent in parallel', scene.actors.writer.pose === 'sit' && scene.actors.researcher.pose === 'sit')
+      tell('Kasey walks out to a desk', scene.gateOpen && job?.phase === 'out' && job.to === 'researcher')
+      tell('and hands over there', job?.phase === 'give' && !job.across && job.to === 'researcher')
+      tell('a finish at the desk', scene.actors.writer.pose === 'celebrate' && scene.actors.writer.where === 'desk')
+      tell('and the walk back', scene.actors.writer.where === 'toTable' && scene.actors.writer.pose === 'walk')
+      tell('to the table', story.includes('and the walk back') && scene.actors.writer.where === 'table')
+      tell('a visitor waits at the gate', scene.visitors.some(v => v.mode === 'wait') && job?.to === 'visitor' && !scene.gateOpen)
+      tell('and goes to the hot desk', scene.visitors.some(v => v.mode === 'stay' && v.pose === 'sit'))
+      tell('an alert', scene.kasey.alert)
       seen.visitorWalked = seen.visitorWalked || scene.visitors.some(v => v.pose === 'walk')
       for (const actor of Object.values(scene.actors)) {
         if (actor.bubble && !actor.bubble.dim) seen.tools.add(actor.bubble.text.split(' ')[0])
@@ -50,9 +67,15 @@ test('demo script: ordered frames that play through the cursor and the scene', (
   for (const label of ['Codex', 'Astra', 'Astra + Sol', 'Sol']) assert.ok(seen.labels.has(label), label + ' on the name plate')
   for (const key of ['x2', 'lost', 'kaseyAlert', 'cleared', 'visitor', 'walked', 'visitorWalked']) assert.ok(seen[key], key)
   for (const name of ['handoff', 'done', 'alert', 'footstep']) assert.ok(sounds.includes(name), name + ' sound')
-  // By the end everyone is back in place and the visitor has left.
+  assert.deepEqual(story, ['everyone at the table', 'a handoff across the table', 'the agent walks to its desk', 'and works there',
+    'a second agent in parallel', 'Kasey walks out to a desk', 'and hands over there', 'a finish at the desk', 'and the walk back',
+    'to the table', 'a visitor waits at the gate', 'and goes to the hot desk', 'an alert'])
+  // By the end Kasey is back in the hole, the visitor has left, and everyone but the one who was
+  // lost track of is standing at the table again.
   assert.equal(scene.kasey.job, null)
+  assert.equal(scene.gateOpen, false)
   assert.deepEqual(scene.visitors, [])
+  for (const [key, actor] of Object.entries(scene.actors)) assert.equal(actor.where, key === 'researcher' ? 'desk' : 'table', key)
   const last = frames.at(-1)
   assert.equal(last.snapshot.board.total, 4)
   assert.equal(last.history.writer[0].output.startsWith('README updated.'), true)
