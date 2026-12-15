@@ -154,7 +154,7 @@ Hook text is treated as untrusted. The server trims each string, strips control 
 
 ## Art and audio
 
-Art and audio files are optional. Without them, the whole office is drawn in code and sounds are synthesized in the browser. There are no art or audio files in this repo yet: `public/assets/` holds only its own README.
+Art and audio files are optional. Without them, the whole office is drawn in code and sounds are synthesized in the browser. The repo ships one set in `public/assets/`: eight character sheets and a tileset (generated with Higgsfield, then downsampled to one 32-colour palette) and a lo-fi music loop with four sound effects (generated with Suno).
 
 To add art or music, drop a `manifest.json` and the files it lists into `public/assets/`. The manifest contract, the tile sizes and the audio rules are in [public/assets/README.md](public/assets/README.md). Check your work with:
 
