@@ -463,7 +463,7 @@ module.exports = { LOST_MS, CODEX_LOST_MS, /* ... section 1 */ }
 dayKey(ms) -> 'YYYY-MM-DD'        // one cached Intl.DateTimeFormat('en-CA', { timeZone: TZ, year, month, day })
 
 // lib/normalize.js
-normalize(payload, env /* { home } */) -> Ev
+normalize(payload, env /* { home, device } */) -> Ev   // device: hub mode only, see DEVICES.md
 parseCodexCommand(command, cwd, home) -> CodexJob | null
 tokenize(command) -> string[][]   // simple commands, each a list of words
 actorOf(agentType) -> { actor, kind, label } | null
@@ -547,6 +547,7 @@ createState({ home, dir, now, timers, fs }) -> {
 | Start | `createState({ home: os.homedir(), dir, now: Date.now, timers: { setTimeout, clearTimeout, setInterval, clearInterval }, fs: realFs })`, `await init()`, then listen on `127.0.0.1` |
 | `POST /hook` | reply `200` with an empty body (`Content-Length: 0`) as soon as the body is read, never a JSON body (Claude Code parses a 2xx JSON body as hook output); then `state.applyEvent(payload)`. Body cap 1 MiB. Require `Content-Type: application/json`; reject when an `Origin` header is present. |
 | All routes | reject unless `Host` is `127.0.0.1:<port>` or `localhost:<port>` |
+| Hub mode | off unless `config.json` enables it; then a second loopback listener with its own checks. See [DEVICES.md](DEVICES.md#how-it-is-built). |
 | Event order | `applyEvent` runs through one promise chain so events reduce in arrival order. For a `codex.call` pre whose `resultPath` matches an open run, the chain awaits `watcher.poll()` before reducing, so the older run's result is read before the script truncates it. |
 | Watcher | `onResult: ev => enqueue(reduce)`; `watcher.sync(selectWatchJobs(state))` after every reduce |
 | Tick | every `TICK_MS`: `reduce(state, {t:'tick'}, now())` |
