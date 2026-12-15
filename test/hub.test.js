@@ -406,6 +406,12 @@ socketTest('the hub checks Sec-Fetch-Site on browser requests', async t => {
   for (const site of ['cross-site', 'same-site']) {
     assert.equal((await hook(payload, { 'sec-fetch-site': site })).status, 200, site)
   }
+  // Following a link from another site is a top-level navigation: pages load, data still does not.
+  const link = { host: HOST, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+  assert.equal((await send(hubPort, { url: '/pair', headers: link })).status, 200)
+  assert.equal((await send(hubPort, { url: '/', headers: link })).status, 303)
+  assert.equal((await send(hubPort, { url: '/', headers: { ...link, cookie: session } })).status, 200)
+  assert.equal((await send(hubPort, { url: '/api/state', headers: { ...link, cookie: session, 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' } })).status, 403)
 })
 
 socketTest('a rotated token replaces the old one at the next request', async t => {
