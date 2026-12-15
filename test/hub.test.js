@@ -406,6 +406,12 @@ socketTest('the hub checks Sec-Fetch-Site on browser requests', async t => {
   for (const site of ['cross-site', 'same-site']) {
     assert.equal((await hook(payload, { 'sec-fetch-site': site })).status, 200, site)
   }
+  // A browser posts the pairing form with `Origin: null` when the page's referrer policy is strict.
+  await pair('TVWXYZ23')
+  const form = { host: HOST, origin: 'null', 'content-type': 'application/x-www-form-urlencoded' }
+  assert.equal((await send(hubPort, { method: 'POST', url: '/pair', body: 'code=TVWXYZ23', headers: form })).status, 403)
+  assert.equal((await send(hubPort, { method: 'POST', url: '/pair', body: 'code=TVWXYZ23', headers: { ...form, 'sec-fetch-site': 'same-origin' } })).status, 303)
+  assert.equal((await send(hubPort, { url: '/pair', headers: { host: HOST } })).headers['referrer-policy'], 'same-origin')
   // Following a link from another site is a top-level navigation: pages load, data still does not.
   const link = { host: HOST, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
   assert.equal((await send(hubPort, { url: '/pair', headers: link })).status, 200)
