@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Crew Cottage</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/game.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Crew Cottage</h1>
+    <div id="header-controls"></div>
+    <span role="status" id="connection">Connecting</span>
+  </header>
+  <main>
+    <canvas width="320" height="208" aria-label="Kasey and seven crew members at work in a cottage office"></canvas>
+    <aside id="panel">
+      <h2>The crew</h2>
+      <ul id="roster"></ul>
+      <section id="detail">
+        <h2 id="name">Kasey</h2>
+        <p id="prop"></p>
+        <dl>
+          <dt>Events</dt><dd id="count">0</dd>
+          <dt>Last event</dt><dd id="last">—</dd>
+        </dl>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>

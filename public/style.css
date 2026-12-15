@@ -1,0 +1,62 @@
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  background: #172b2b;
+  color: #ffeac4;
+  font: 14px ui-monospace, Menlo, monospace;
+}
+body { width: max-content; margin: 0 auto; padding: 22px 0 }
+header, main, button, #connection { display: flex; align-items: center }
+header { gap: 16px; margin-bottom: 18px }
+h1, h2, p, ul, dl, dd { margin: 0 }
+h1 { font: bold 32px Georgia, serif; letter-spacing: -1px }
+h1::before { content: "✦"; color: #ffc375; margin-right: 10px }
+#header-controls { flex: 1 }
+#connection { gap: 8px; font-size: 12px }
+#connection::before { content: ""; width: 8px; height: 8px; background: #ed916d }
+#connection.online::before { background: #aada99; box-shadow: 0 0 8px #aada9980 }
+main { gap: 22px; align-items: flex-start }
+canvas { image-rendering: pixelated; box-sizing: content-box; display: block }
+main > canvas {
+  border: 4px solid #643c32;
+  outline: 2px solid #db9e63;
+  box-shadow: 0 8px #0e1d20;
+}
+aside {
+  width: 262px;
+  background: #243d3b;
+  border: 2px solid #527064;
+  padding: 14px;
+  box-shadow: 0 5px #0e1d20;
+}
+h2 { font: bold 21px Georgia, serif; color: #ffd392 }
+ul { list-style: none; padding: 0; margin: 10px 0 14px }
+button {
+  font: inherit;
+  font-size: 12px;
+  gap: 8px;
+  color: inherit;
+  width: 100%;
+  padding: 1px 6px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  min-height: 36px;
+}
+button:hover { background: #39544b }
+button[aria-pressed=true] { background: #486251; box-shadow: inset 3px 0 #ffc375 }
+small { margin-left: auto; color: #c9dabd; font-size: 10px }
+#detail { border-top: 1px solid #557366; padding-top: 12px; font-size: 12px }
+p { margin: 6px 0 14px; color: #c9dabd }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 6px }
+dd { text-align: right; overflow-wrap: anywhere }
+@media (max-width: 959px) {
+  main { flex-direction: column }
+  aside { width: 100% }
+  h1 { font-size: 23px }
+  header { gap: 4px }
+}
+@media (min-width: 960px) and (max-width: 1279px) {
+  button { min-height: 30px }
+  aside { padding: 10px }
+}
