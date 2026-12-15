@@ -38,6 +38,7 @@ function setup() {
   const calls = [], files = new Map()
   const fs = {
     async mkdir() {},
+    async chmod() {},
     async readFile(path) {
       if (!files.has(path)) throw Object.assign(new Error(),{code:'ENOENT'})
       return files.get(path)
@@ -62,12 +63,14 @@ function setup() {
 test('debounce and max wait preserve write, sync and rename order', async () => {
   const {store,calls,advance} = setup()
   assert.equal((await store.load()).epoch,100)
+  const writeCalls = [['/d/state.json.tmp','w',0o600],'write','sync','close',['rename','/d/state.json.tmp','/d/state.json']]
+  assert.deepEqual(calls.splice(0),writeCalls)
   for (let i=0;i<10;i++) {
     store.save(state)
     assert.equal(calls.length,0)
     await advance(500)
   }
-  assert.deepEqual(calls,[['/d/state.json.tmp','w',0o600],'write','sync','close',['rename','/d/state.json.tmp','/d/state.json']])
+  assert.deepEqual(calls,writeCalls)
   store.save(state)
   await advance(999)
   assert.equal(calls.length,5)

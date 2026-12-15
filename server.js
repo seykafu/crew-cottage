@@ -152,10 +152,9 @@ function createServer(options = {}) {
 
   const server = http.createServer((req, res) => {
     const port = req.socket.localPort
-    // With hub mode on, a proxy pointed at this port by mistake must not pass for a local client:
-    // the Host header alone is whatever the far end chose to send.
+    // Refuse proxy traffic on the main port even when it carries a valid local Host.
     if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host) ||
-        (hub.active && proxied(req.headers))) {
+        proxied(req.headers)) {
       req.resume()
       return res.writeHead(403, { 'Content-Length': 0 }).end()
     }

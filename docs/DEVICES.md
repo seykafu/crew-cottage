@@ -457,8 +457,9 @@ Code's documentation, and on tests with simulated requests. Check them the first
   `Tailscale-User-Login` (needed only if you use `--login`), and marks Funnel traffic with
   `Tailscale-Funnel-Request`;
 - how long the proxy keeps idle connections to the office (the 120 seconds above assumes under 2 minutes);
-- that Claude Code fills `$CREW_COTTAGE_HUB_TOKEN` into the header from `allowedEnvVars` as its hook
-  documentation describes, and that a session started from a terminal has the variable;
+- that a Claude Code session started from a terminal has `CREW_COTTAGE_HUB_TOKEN` in its environment
+  (the header syntax itself, `$VAR` with `allowedEnvVars`, was checked against the Claude Code hooks
+  reference on 2026-12-15; what an unset variable resolves to is not documented);
 - that a hook to an unresolvable name fails at once, and what a 2 second wait per event feels like when
   the hub is asleep;
 - that the live stream stays open through the real proxy for hours, and reconnects after the phone

@@ -135,9 +135,21 @@ Each hook looks like this:
 
 If you change the server port, run `npm run hooks -- --port N` so the hooks point at it.
 
+## Several devices
+
+To watch sessions from more than one computer in one office, or to open the office from a phone, use hub mode over Tailscale. Nothing is exposed to the public internet. Setup, what data moves where, and the known limits are in [docs/DEVICES.md](docs/DEVICES.md).
+
+```
+npm run hub -- enable --host <hub>.<tailnet>.ts.net     # on the hub
+npm run hooks -- --hub https://<hub>.<tailnet>.ts.net --device laptop   # on each other computer
+npm run hub -- pair                                     # prints a code for a phone or other browser
+```
+
 ## Data and privacy
 
-Everything stays on your machine. The server listens on `127.0.0.1` only, and refuses requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. It also refuses any request that carries an `Origin` header, so a web page cannot post to it.
+By default everything stays on your machine. The server listens on `127.0.0.1` only, and refuses requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, and any request that carries reverse-proxy headers (`X-Forwarded-*`, `Forwarded`, `Tailscale-*`). It also refuses any request that carries an `Origin` header, so a web page cannot post to it.
+
+The one exception is hub mode, which is off until you turn it on: one always-on computer runs the office and your other devices reach it over your private Tailscale network. Hook payloads (prompts and tool output) from those devices then travel to the hub. See [docs/DEVICES.md](docs/DEVICES.md).
 
 Data lives in `~/.crew-cottage` (or `CREW_COTTAGE_HOME`). The folder is created with mode `0700` and the files with `0600`.
 

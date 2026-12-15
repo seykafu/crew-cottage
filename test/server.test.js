@@ -2,6 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const http = require('node:http')
 const fs = require('node:fs/promises')
+const os = require('node:os')
 const path = require('node:path')
 const { createServer } = require('../server')
 
@@ -95,12 +96,17 @@ test('local cottage server', async t => {
 test('in-process hook, history, SSE and shutdown', async t => {
   const { EventEmitter } = require('node:events')
   const { Readable } = require('node:stream')
-  const dir = await fs.mkdtemp(path.join(__dirname, 'events-'))
-  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'crew-home-'))
+  const dir = path.join(home, '.crew-cottage')
+  t.after(() => fs.rm(home, { recursive: true, force: true }))
   const { now, timers, advance, jobs } = require('./helpers/clock').clock()
-  const app = createServer({ dir, userHome:'/home/user', now, timers, record:true })
+  const app = createServer({ dir, userHome:home, now, timers, record:true })
   app.server.listen = (port, host, ready) => ready()
   await app.listen()
+  if (process.platform !== 'win32') {
+    assert.equal((await fs.stat(dir)).mode & 0o777, 0o700)
+    assert.equal((await fs.stat(path.join(dir, 'state.json'))).mode & 0o777, 0o600)
+  }
   async function request(url, body, headers = {}) {
     const req = Object.assign(Readable.from(body ? [Buffer.from(body)] : []), {
       method:body ? 'POST' : 'GET', url, socket:{localPort:4517},
@@ -120,6 +126,13 @@ test('in-process hook, history, SSE and shutdown', async t => {
   }
   const payload = JSON.stringify({hook_event_name:'SubagentStop',agent_type:'crew:writer',
     agent_id:'a',session_id:'s',last_assistant_message:'output'})
+  for (const headers of [{ 'x-forwarded-for': '100.64.0.7' }, { 'tailscale-user-login': 'user@example.com' }]) {
+    assert.equal((await request('/api/state', null, headers)).status, 403)
+    assert.equal((await request('/hook', payload, headers)).status, 403)
+  }
+  const local = await request('/api/state')
+  assert.equal(local.status, 200)
+  assert.equal(JSON.parse(local.body).eventCount, 0)
   const events = await request('/events')
   assert.match(events.body, /"seq":0/)
   assert.equal((await request('/hook',payload,{origin:''})).status,403)
@@ -136,9 +149,40 @@ test('in-process hook, history, SSE and shutdown', async t => {
   assert.equal(JSON.parse((await request('/api/history?actor=writer')).body).entries[0].output,'output')
   await app.close()
   assert.equal(jobs.size,0)
+  if (process.platform !== 'win32') {
+    assert.equal((await fs.stat(path.join(dir, 'raw-events.jsonl'))).mode & 0o777, 0o600)
+  }
   const line = await fs.readFile(path.join(dir,'raw-events.jsonl'),'utf8')
   assert.deepEqual(JSON.parse(line).payload,JSON.parse(payload))
   assert.equal(JSON.parse(await fs.readFile(path.join(dir,'state.json'),'utf8')).state.eventCount,1)
+})
+
+test('startup tightens existing data permissions', { skip: process.platform === 'win32' }, async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'crew-home-'))
+  const dir = path.join(home, '.crew-cottage')
+  t.after(() => fs.rm(home, { recursive: true, force: true }))
+  const { now, timers } = require('./helpers/clock').clock()
+  const { initialState } = require('../lib/reducer')
+  const { serialize } = require('../lib/store')
+  const state = path.join(dir, 'state.json')
+  const raw = path.join(dir, 'raw-events.jsonl')
+  const temp = state + '.tmp'
+  await fs.mkdir(dir)
+  await fs.chmod(dir, 0o755)
+  await fs.writeFile(state, serialize(initialState(now()), now()))
+  await fs.writeFile(raw, '')
+  await fs.writeFile(temp, '')
+  for (const file of [state, raw, temp]) await fs.chmod(file, 0o644)
+
+  const app = createServer({ dir, userHome: home, now, timers, record: false })
+  app.server.listen = (port, host, ready) => ready()
+  await app.listen()
+  try {
+    assert.equal((await fs.stat(dir)).mode & 0o777, 0o700)
+    for (const file of [state, raw, temp]) assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
+  } finally {
+    await app.close()
+  }
 })
 
 async function harness(t) {

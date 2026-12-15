@@ -8,6 +8,7 @@ test('hook queue consumes an old result before reuse and re-arms after restart',
   let saved, file
   const fs = {
     async mkdir() {},
+    async chmod() {},
     async readFile() {
       if (!saved) throw Object.assign(new Error(), { code:'ENOENT' })
       return saved

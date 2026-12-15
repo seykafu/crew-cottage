@@ -119,7 +119,7 @@ async function proxy(t, target, { login = LOGIN } = {}) {
   return server.address().port
 }
 
-socketTest('with no config the office is local only, exactly as before', async t => {
+socketTest('with no config the office is local only', async t => {
   const office = await start(t, { config: false })
   if (!office) return
   const { app, main, dir } = office
@@ -130,14 +130,13 @@ socketTest('with no config the office is local only, exactly as before', async t
     assert.equal((await send(main, { url: '/api/state', headers: { host } })).status, 403)
     assert.equal((await send(main, { method: 'POST', url: '/hook', body: '{}', headers: { host, 'content-type': 'application/json' } })).status, 403)
   }
-  // No new checks on the local port: a token, a device name or proxy headers change nothing.
+  // Local hooks ignore hub tokens and device names.
   const posted = await send(main, { method: 'POST', url: '/hook', body: JSON.stringify(payload), headers: {
-    ...local, 'content-type': 'application/json', 'x-crew-cottage-token': 'anything', 'x-crew-cottage-device': 'laptop',
-    'x-forwarded-for': '100.64.0.7'
+    ...local, 'content-type': 'application/json', 'x-crew-cottage-token': 'anything', 'x-crew-cottage-device': 'laptop'
   } })
   assert.equal(posted.status, 200)
   assert.equal(posted.text, '')
-  const state = JSON.parse((await send(main, { url: '/api/state', headers: { ...local, 'x-forwarded-proto': 'https' } })).text)
+  const state = JSON.parse((await send(main, { url: '/api/state', headers: local })).text)
   assert.equal(state.kasey.sessions[0].project, 'crew-cottage')
   const events = await stream(main, local)
   assert.deepEqual([events.headers['content-type'], events.headers['cache-control'], events.headers['x-accel-buffering']],
@@ -381,6 +380,32 @@ socketTest('a browser pairs once with a short-lived code and then holds an HttpO
   await save({ enabled: false })
   assert.equal((await browser('/pair')).status, 403)
   assert.equal((await office.hook(payload)).status, 403)
+})
+
+socketTest('the hub checks Sec-Fetch-Site on browser requests', async t => {
+  const office = await start(t)
+  if (!office) return
+  const { hubPort, hook, pair, cookie } = office
+  const session = cookie()
+  const check = async (site, code, allowed) => {
+    const headers = { host: HOST, cookie: session, 'sec-fetch-site': site }
+    assert.equal((await send(hubPort, { url: '/api/state', headers })).status, allowed ? 200 : 403, site)
+    const events = await stream(hubPort, headers)
+    events.close()
+    assert.equal(events.status, allowed ? 200 : 403, site)
+    assert.equal((await send(hubPort, { method: 'POST', url: '/pair', body: 'code=' + code, headers: {
+      ...headers, origin: 'https://' + HOST, 'content-type': 'application/x-www-form-urlencoded'
+    } })).status, allowed ? 303 : 403, site)
+  }
+  await pair('ABCDEFGH')
+  await check('cross-site', 'ABCDEFGH', false)
+  await check('same-site', 'ABCDEFGH', false)
+  await check('same-origin', 'ABCDEFGH', true)
+  await pair('JKMNPQRS')
+  await check('none', 'JKMNPQRS', true)
+  for (const site of ['cross-site', 'same-site']) {
+    assert.equal((await hook(payload, { 'sec-fetch-site': site })).status, 200, site)
+  }
 })
 
 socketTest('a rotated token replaces the old one at the next request', async t => {
