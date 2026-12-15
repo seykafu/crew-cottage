@@ -1,0 +1,94 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { spawnSync } = require('node:child_process')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { deflateSync } = require('node:zlib')
+
+function chunk(name, data = Buffer.alloc(0)) {
+  const buf = Buffer.alloc(data.length + 12)
+  buf.writeUInt32BE(data.length)
+  buf.write(name, 4)
+  data.copy(buf, 8)
+  let crc = -1
+  for (const byte of buf.subarray(4, -4)) {
+    crc ^= byte
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  buf.writeUInt32BE(~crc >>> 0, data.length + 8)
+  return buf
+}
+
+function png(width, height, data, indexed = false) {
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8
+  header[9] = indexed ? 3 : 6
+  const chunks = [Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header)]
+  if (indexed) chunks.push(chunk('PLTE', Buffer.from('123456abcdef', 'hex')), chunk('tRNS', Buffer.from([0])))
+  return Buffer.concat([...chunks, chunk('IDAT', deflateSync(data)), chunk('IEND')])
+}
+
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cottage-png-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const manifest = { version: 1, tile: 16, palette: ['#abcdef'],
+    tiles: { image: 'tileset.png', frames: { floor: [0, 0, 2, 1] } } }
+  function write(name, data) { fs.writeFileSync(path.join(dir, name), data) }
+  function run() {
+    write('manifest.json', JSON.stringify(manifest))
+    return spawnSync(process.execPath, [require.resolve('../bin/check-assets.js'), dir], { encoding: 'utf8' })
+  }
+  write('tileset.png', png(2, 1, Buffer.from([0, 0, 1]), true))
+  return { run, write, manifest }
+}
+
+test('indexed transparency, RGBA Sub and Paeth filters, shared palette and character counts', t => {
+  const { write, run, manifest } = fixture(t)
+  const rows = Buffer.alloc(65 * 24)
+  rows.set([1, 171, 205, 239, 255])
+  for (let i = 1; i < 24; i++) rows[i * 65] = 4
+  write('person.png', png(16, 24, rows))
+  const animations = {}
+  for (const name of ['walk_left', 'walk_right', 'walk_up', 'walk_down', 'idle', 'sit', 'celebrate']) {
+    animations[name] = Array(name.startsWith('walk') ? 4 : 2).fill([0, 0, 16, 24])
+  }
+  manifest.characters = { builder: { image: 'person.png', frameWidth: 16, frameHeight: 24, animations } }
+  const valid = run()
+  assert.equal(valid.status, 0, valid.stderr)
+  assert.match(valid.stdout, /2 PNGs, 1 opaque/)
+  animations.sit.pop()
+  animations.idle[0] = [0, 1, 16, 24]
+  manifest.palette = ['#123456']
+  const invalid = run()
+  assert.equal(invalid.status, 1)
+  assert.match(invalid.stderr, /sit expected 2/)
+  assert.match(invalid.stderr, /idle.*out of bounds/)
+  assert.match(invalid.stderr, /Missing from palette.*abcdef/)
+})
+
+test('checker reports out-of-bounds tiles and missing files together', t => {
+  const { manifest, run } = fixture(t)
+  manifest.tiles.frames.cat = [1, 0, 2, 1]
+  manifest.audio = { music: 'missing.m4a' }
+  const result = run()
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /cat out of bounds/)
+  assert.match(result.stderr, /missing.m4a/)
+  manifest.tiles.image = 'missing.png'
+  assert.match(run().stderr, /missing.png/)
+})
+
+test('checker rejects more than 32 distinct opaque colours and invalid PNGs', t => {
+  const { write, run } = fixture(t)
+  const row = [0]
+  for (let i = 0; i < 33; i++) row.push(i, 0, 0, 255)
+  write('tileset.png', png(33, 1, Buffer.from(row)))
+  const result = run()
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /33 opaque colours/)
+  write('tileset.png', 'invalid')
+  assert.match(run().stderr, /Invalid PNG signature/)
+})

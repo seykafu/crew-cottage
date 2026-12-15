@@ -8,6 +8,7 @@
     "hooks": "node bin/hooks.js install",
     "unhooks": "node bin/hooks.js uninstall",
     "record-fixtures": "node bin/record-fixtures.js",
+    "check-assets": "node bin/check-assets.js",
     "test": "node --test"
   }
 }

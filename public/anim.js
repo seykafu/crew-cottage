@@ -389,7 +389,7 @@
     }
   }
 
-  function stepVisitors(scene, snapshot, dt) {
+  function stepVisitors(scene, snapshot, dt, reduced) {
     const listed = new Map()
     let extra = 0
     for (const v of arr(snapshot.visitors)) {
@@ -444,7 +444,7 @@
         visitor.dir = 'down'
       } else {
         visitor.pose = visitor.slot === 0 ? 'sit' : 'idle'
-        visitor.frame = Math.floor(scene.t / (visitor.slot === 0 ? 170 : 950)) % 2
+        visitor.frame = reduced ? 0 : Math.floor(scene.t / (visitor.slot === 0 ? 170 : 950)) % 2
         visitor.dir = 'down'
       }
     }
@@ -512,7 +512,7 @@
     for (const effect of arr(effects)) applyEffect(scene, effect, reduced)
     if (reduced) settle(scene)
     else stepKasey(scene, elapsed)
-    stepVisitors(scene, snap, reduced ? 0 : elapsed)
+    stepVisitors(scene, snap, elapsed, reduced)
     scene.papers = scene.papers.filter(paper => scene.t < paper.t0 + paper.ms)
     for (const paper of scene.papers) {
       const k = (scene.t - paper.t0) / paper.ms

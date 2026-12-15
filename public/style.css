@@ -7,11 +7,12 @@
 }
 body { width: max-content; max-width: 100%; margin: 0 auto; padding: 22px 0 }
 header, main, button, #connection { display: flex; align-items: center }
-header { gap: 16px; margin-bottom: 18px }
+header { flex-wrap: wrap; gap: 16px; margin-bottom: 18px }
 h1, h2, h3, p, ul, ol, dl, dd, pre { margin: 0 }
 h1 { font: bold 32px Georgia, serif; letter-spacing: -1px }
 h1::before { content: "✦"; color: #ffc375; margin-right: 10px }
 #header-controls { flex: 1 }
+#sound { width: max-content; border: 1px solid #557366; font-size: 12px }
 #connection { gap: 8px; font-size: 12px }
 #connection::before { content: ""; width: 8px; height: 8px; background: #ed916d }
 #connection.online::before { background: #aada99; box-shadow: 0 0 8px #aada9980 }

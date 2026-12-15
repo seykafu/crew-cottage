@@ -32,6 +32,29 @@ let last = performance.now()
 let hits = []            // clickable boxes from the last render: { x, y, w, h, key }
 let roster = []
 let panel = null
+let assets = null
+const images = new Map()
+const icons = new Map()
+
+function drawIcon(id, icon) {
+  icons.set(id, icon)
+  const target = icon.getContext('2d')
+  target.clearRect(0, 0, 16, 24)
+  drawSprite('character', id, 'idle', 0, 'down', 0, 0, target)
+}
+
+if (params.get('procedural') !== '1') {
+  CrewAssets.load(manifest => {
+    assets = manifest
+    CrewCottageAudio.setSources(assets.audio)
+  }, (path, image) => {
+    images.set(path, image)
+    for (const [id, icon] of icons) {
+      if (assets.characters[id]?.image === path) drawIcon(id, icon)
+    }
+    if (scene) render()
+  })
+}
 
 function resize() {
   const space = innerWidth - (innerWidth >= 960 ? 372 : 24)
@@ -52,7 +75,12 @@ function brush(c, left = 0, top = 0) {
 }
 const r = brush(ctx)
 
+function tile(name, x, y) {
+  return drawSprite('tile', name, null, 0, null, x, y)
+}
+
 function windowPane(x, night, twilight) {
+  if (tile(night ? 'window_night' : 'window_day', x - 2, 6)) return
   const p = brush(ctx, x, 6)
   p(wood, 0, 0, 42, 33)
   p(honey, 1, 1, 40, 31)
@@ -83,46 +111,57 @@ function windowPane(x, night, twilight) {
 }
 
 function room(night, twilight) {
-  r('#f8dfad', 0, 0, 320, 48)
-  for (let x = 0; x < 320; x += 8) r('#efd29f', x, 0, 1, 43)
-  r(wood, 0, 0, 320, 4)
-  r(honey, 0, 3, 320, 1)
-  r(wood, 0, 42, 320, 6)
-  r(honey, 0, 43, 320, 2)
-  r('#ac603e', 0, 48, 320, 160)
-  for (let y = 49; y < 208; y += 8) {
-    for (let x = -((y * 3) % 40); x < 320; x += 40) {
-      r(['#da8955','#e29a62','#e09259'][(x + y + 100) % 3], x, y, 39, 7)
-      r('#efa86b', x, y, 39, 1)
-      r('#cb794e', x + 4, y + 4, 7 + (x + 50) % 12, 1)
-      r('#edaa71', x + 26, y + 2, 9, 1)
+  if (!tile('wall', 0, 0)) {
+    r('#f8dfad', 0, 0, 320, 48)
+    for (let x = 0; x < 320; x += 8) r('#efd29f', x, 0, 1, 43)
+    r(wood, 0, 0, 320, 4)
+    r(honey, 0, 3, 320, 1)
+    r(wood, 0, 42, 320, 6)
+    r(honey, 0, 43, 320, 2)
+  }
+  if (!tile('floor', 0, 48)) {
+    r('#ac603e', 0, 48, 320, 160)
+    for (let y = 49; y < 208; y += 8) {
+      for (let x = -((y * 3) % 40); x < 320; x += 40) {
+        r(['#da8955','#e29a62','#e09259'][(x + y + 100) % 3], x, y, 39, 7)
+        r('#efa86b', x, y, 39, 1)
+        r('#cb794e', x + 4, y + 4, 7 + (x + 50) % 12, 1)
+        r('#edaa71', x + 26, y + 2, 9, 1)
+      }
     }
   }
   windowPane(16, night, twilight)
   windowPane(218, night, twilight)
   // Chalkboard and pinboard
-  r(wood, 69, 7, 53, 32)
-  r(dark, 71, 9, 49, 28)
+  if (!tile('chalkboard', 69, 7)) {
+    r(wood, 69, 7, 53, 32)
+    r(dark, 71, 9, 49, 28)
+  }
   chalkboard()
   r(paper, 107, 36, 5, 1)
-  r(wood, 130, 6, 76, 33)
-  r('#c67b47', 132, 8, 72, 29)
-  for (let i = 0; i < 5; i++) {
-    const x = 136 + i * 13, y = 11 + i * 5 % 10
-    r(i % 2 ? '#ffda73' : paper, x, y, 10, 13)
-    r('#bb4735', x + 4, y, 2, 2)
-    r('#cc9f75', x + 2, y + 5, 6, 1)
-    r('#cc9f75', x + 2, y + 8, 4, 1)
+  if (!tile('corkboard', 130, 6)) {
+    r(wood, 130, 6, 76, 33)
+    r('#c67b47', 132, 8, 72, 29)
+    for (let i = 0; i < 5; i++) {
+      const x = 136 + i * 13, y = 11 + i * 5 % 10
+      r(i % 2 ? '#ffda73' : paper, x, y, 10, 13)
+      r('#bb4735', x + 4, y, 2, 2)
+      r('#cc9f75', x + 2, y + 5, 6, 1)
+      r('#cc9f75', x + 2, y + 8, 4, 1)
+    }
   }
   const x = layout.door[0] * 16 - 6
-  r(ink, x, 6, 28, 42)
-  r(wood, x + 2, 8, 24, 40)
-  r('#558372', x + 4, 10, 20, 37)
-  for (const y of [13, 30]) {
-    r(dark, x + 7, y, 14, 14)
-    r('#719883', x + 8, y + 1, 13, 13)
+  if (!tile('door', x, 6)) {
+    r(ink, x, 6, 28, 42)
+    r(wood, x + 2, 8, 24, 40)
+    r('#558372', x + 4, 10, 20, 37)
+    for (const y of [13, 30]) {
+      r(dark, x + 7, y, 14, 14)
+      r('#719883', x + 8, y + 1, 13, 13)
+    }
+    r(gold, x + 20, 27, 3, 3)
   }
-  r(gold, x + 20, 27, 3, 3)
+  if (tile('rug', 85, 99)) return
   // Woven rug
   for (let y = 101; y < 154; y += 3) r(paper, 85, y, 134, 1)
   r('#993f39', 89, 99, 126, 57)
@@ -137,6 +176,7 @@ function room(night, twilight) {
 }
 
 function plant(x, y) {
+  if (tile('plant', x - 9, y - 27)) return
   const p = brush(ctx, x, y)
   p(wood, -5, -8, 10, 8)
   p('#d46a42', -4, -8, 7, 7)
@@ -151,7 +191,7 @@ function plant(x, y) {
   }
 }
 
-function lamp(x, y, glow) {
+function lamp(x, y, glow, lit) {
   const p = brush(ctx, x, y)
   if (glow) {
     for (const a of [20, 15, 10]) {
@@ -159,6 +199,7 @@ function lamp(x, y, glow) {
     }
     return
   }
+  if (tile(lit ? 'lamp_on' : 'lamp_off', x - 6, y - 18)) return
   p(ink, -4, -2, 9, 2)
   p(wood, -1, -12, 3, 10)
   p(gold, -6, -14, 13, 5)
@@ -167,6 +208,7 @@ function lamp(x, y, glow) {
 }
 
 function cat(x, y, blink) {
+  if (tile('cat', x - 2, y - 3)) return
   const p = brush(ctx, x, y)
   p(wood, -2, 8, 23, 3)
   p(ink, 2, 0, 16, 10)
@@ -182,24 +224,35 @@ function cat(x, y, blink) {
   p(wood, 14, 1, 2, 4)
 }
 
-function desk(id, x, y) {
+const props = {
+  builder: ['prop_monitor', 9, -15], codex: ['prop_terminal', 9, -15],
+  writer: ['prop_typewriter', 9, -15], researcher: ['prop_books', 9, -12],
+  'deep-researcher': ['prop_candle_globe', -24, -16],
+  artist: ['prop_easel', 9, -22], composer: ['prop_keyboard', 9, -9]
+}
+
+function desk(id, x, y, lit) {
   const wide = id === 'kasey'
   const w = wide ? 42 : 28
   const p = brush(ctx, x, y)
-  p('#63303955', -w - 2, 4, 2 * w + 4, 12)
-  for (const a of [-w + 2, w - 7]) {
-    p(ink, a, 4, 5, 11)
-    p(wood, a + 1, 6, 3, 7)
+  if (!tile(wide ? 'table' : 'desk', x - w - 2, y - 8)) {
+    p('#63303955', -w - 2, 4, 2 * w + 4, 12)
+    for (const a of [-w + 2, w - 7]) {
+      p(ink, a, 4, 5, 11)
+      p(wood, a + 1, 6, 3, 7)
+    }
+    p(ink, -w, -8, 2 * w, 16)
+    p(wood, 1 - w, -7, 2 * w - 2, 14)
+    p(wide ? '#e7ae70' : '#c77d4c', 1 - w, -7, 2 * w - 2, 10)
+    p(light, 1 - w, 3, 2 * w - 2, 1)
+    p('#a65e3f', 1 - w, -3, 2 * w - 2, 1)
   }
-  p(ink, -w, -8, 2 * w, 16)
-  p(wood, 1 - w, -7, 2 * w - 2, 14)
-  p(wide ? '#e7ae70' : '#c77d4c', 1 - w, -7, 2 * w - 2, 10)
-  p(light, 1 - w, 3, 2 * w - 2, 1)
-  p('#a65e3f', 1 - w, -3, 2 * w - 2, 1)
   if (id === 'visitor') {
-    p(ink, -8, 1, 16, 16)
-    p(leaf, -7, 2, 14, 12)
-    p('#85a778', -6, 3, 12, 2)
+    if (!tile('chair', x - 8, y + 1)) {
+      p(ink, -8, 1, 16, 16)
+      p(leaf, -7, 2, 14, 12)
+      p('#85a778', -6, 3, 12, 2)
+    }
     p(paper, 12, -6, 10, 6)
     return
   }
@@ -208,12 +261,16 @@ function desk(id, x, y) {
   p(paper, -21, -5, 5, 4)
   p(paper, -16, -4, 2, 2)
   p(wood, -20, -5, 3, 1)
+  if (props[id]) {
+    const [name, dx, dy] = props[id]
+    if (tile(name, x + dx, y + dy)) return
+  }
   switch (id) {
     case 'kasey':
       p('#ffedd0', 12, -6, 19, 8)
       p('#c3946e', 21, -6, 1, 8)
       for (const b of [-4, -2, 0]) p(wood, 14, b, 5, 1)
-      lamp(x - 31, y, false)
+      lamp(x - 31, y, false, lit)
       break
     case 'builder':
     case 'codex':
@@ -561,15 +618,35 @@ function chalkboard() {
   })
 }
 
-// Every sprite goes through here, so sheet art can replace the procedural drawing later.
+// Only fully loaded, in-bounds frames replace their procedural counterpart.
 function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
+  if (kind === 'tile' || kind === 'character' || kind === 'helper') {
+    const sprite = CrewAssets.lookup(assets, images, kind, id, pose, frame, direction)
+    if (sprite) {
+      const { image, rect } = sprite
+      const [sx, sy, w, h] = rect
+      target.imageSmoothingEnabled = false
+      if (id === 'floor' || id === 'wall') {
+        const bottom = id === 'wall' ? 48 : 208
+        for (let top = y; top < bottom; top += h) {
+          for (let left = x; left < 320; left += w) {
+            const width = Math.min(w, 320 - left), height = Math.min(h, bottom - top)
+            target.drawImage(image, sx, sy, width, height, left, top, width, height)
+          }
+        }
+      } else if (kind === 'helper') target.drawImage(image, ...rect, x, y, 8, 12)
+      else target.drawImage(image, ...rect, x, y, w, h)
+      return true
+    }
+    if (kind === 'tile') return false
+  }
   if (kind === 'character') {
     const draw = Object.hasOwn(characters, id) ? characters[id] : characters.visitor
     draw(target, x, y, pose, frame, direction)
   }
   if (kind === 'helper') helper(id, x, y, frame)
   if (kind === 'cat') cat(x, y, frame)
-  if (kind === 'desk') desk(id, x, y)
+  if (kind === 'desk') desk(id, x, y, pose === 'lit')
   if (kind === 'paper') sheet(x, y)
   if (kind === 'puff') puff(x, y, frame)
   if (kind === 'alert') alertMark(x, y)
@@ -584,7 +661,7 @@ function render() {
   room(night, twilight)
   for (const [x, y] of [[9, 57], [202, 59], [306, 105], [24, 137], [232, 155]]) plant(x, y)
   const lamps = [[76, 121], [290, 144], [121, 120]]
-  for (const [x, y] of lamps.slice(0, 2)) lamp(x, y, false)
+  for (const [x, y] of lamps.slice(0, 2)) lamp(x, y, false, night || twilight)
   drawSprite('cat', 'cat', 'idle', Number(!still && scene.t % 6300 > 6100), 'left', 253, 126)
 
   hits = [{ x: 69, y: 7, w: 53, h: 32, key: 'board' }]
@@ -598,7 +675,7 @@ function render() {
   for (const [id, station] of Object.entries(layout.stations)) {
     const x = station.desk[0] * TILE + 8, y = station.desk[1] * TILE + 8
     things.push({ z: y + 16, draw: () => {
-      drawSprite('desk', id, 'idle', 0, 'down', x, y)
+      drawSprite('desk', id, night || twilight ? 'lit' : 'idle', 0, 'down', x, y)
       if (scene.actors[id]?.paper) drawSprite('paper', id, 'idle', 0, 'down', x - 14, y - 7)
     } })
   }
@@ -663,7 +740,7 @@ function render() {
   for (const draw of overlay) draw()
 }
 
-// The audio milestone plugs in here: window.CrewCottageAudio = { play(name, detail) {} }.
+// Forward only the sounds emitted by this animation step.
 function play(sounds) {
   for (const sound of sounds) {
     try {
@@ -761,7 +838,7 @@ const people = roster.concat({ id: 'visitor', label: 'Visitors', model: null, pr
 panel = createPanel({
   people,
   loadHistory,
-  drawIcon: (id, icon) => drawSprite('character', id, 'idle', 0, 'down', 0, 0, icon.getContext('2d')),
+  drawIcon,
   onSelect: () => { if (scene) render() }
 })
 
