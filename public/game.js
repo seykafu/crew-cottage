@@ -443,12 +443,13 @@ function character(id, c, x, y, pose, frame, direction, hair, shirt, skin, featu
   const p = brush(c, x, y + bob)
   const back = direction === 'up'
   const turn = direction === 'left' ? -1 : direction === 'right' ? 1 : 0
-  const pants = id === 'kasey' ? leaf : dark
+  const pants = id === 'kasey' ? '#bd956d' : dark
+  const shoes = id === 'kasey' ? hair : ink
   for (const side of [-1, 1]) {
     const a = side < 0 ? 4 : 9
     const foot = (sit ? 19 : 22) - bob - (step === side ? 2 : 0)
     p(pants, a, 17, 3, foot - 16)
-    p(ink, a + turn, foot, 3, 2)
+    p(shoes, a + turn, foot, 3, 2)
     const arm = side < 0 ? 2 : 12
     const hand = cheer ? 8 + frame % 2 : 17 + side * step
     p(shirt, arm, Math.min(hand, 13), 2, Math.abs(hand - 13) + 1)
@@ -476,22 +477,27 @@ function character(id, c, x, y, pose, frame, direction, hair, shirt, skin, featu
 const tan = '#d88a60', peach = '#ffc593', brown = '#a96143'
 const characters = {
   kasey(c, x, y, pose, frame, direction) {
-    character('kasey', c, x, y, pose, frame, direction, '#47292a', paper, peach, (p, back) => {
-      for (const a of [1, 13]) p('#47292a', a, 6, 2, 10)
-      p('#eab04f', 3, 1, 10, 4)
-      p(light, 4, 0, 8, 2)
-      p('#c73c35', 3, 3, 10, 2)
-      p('#ffda77', 0, 5, 16, 2)
-      p(leaf, 4, 15, 8, 5)
-      for (const a of [5, 10]) {
-        p(leaf, a, 13, 1, 3)
-        p(gold, a, 15)
+    const hair = '#1c1b20'
+    character('kasey', c, x, y, pose, frame, direction, hair, '#38363d', peach, (p, back, turn) => {
+      // The raised part of the sweep follows the turn.
+      const sweep = turn < 0 ? -1 : 1
+      p(hair, 4, 2, 8, 3)
+      p(hair, 6 + sweep, 1, 5, 2)
+      p('#34313a', 5 + sweep, 2, 4, 1)
+      if (back) return
+
+      const face = turn * 2
+      for (const eye of [5 + face, 10 + face]) {
+        p(paper, eye, 7, 2, 1)
+        p(paper, eye - 1, 8, 1, 2)
+        p(paper, eye + 2, 8, 1, 2)
+        p(paper, eye, 10, 2, 1)
       }
-      if (!back) {
-        p(wood, 9, 14, 6, 7)
-        p(paper, 10, 15, 4, 5)
-        p(dark, 11, 14, 2, 2)
-      }
+      p(paper, 8 + face, 8)
+      p(hair, 7 + turn, 13, 2, 6)
+      p(wood, 9, 14, 6, 7)
+      p(paper, 10, 15, 4, 5)
+      p(dark, 11, 14, 2, 2)
     })
   },
   builder(c, x, y, pose, frame, direction) {

@@ -1,6 +1,6 @@
 # Crew Cottage
 
-Crew Cottage is a 2D pixel-art office that runs on your own machine. Kasey, the orchestrator, sits at her desk and watches her crew of AI agents work, live. The crew moves because of real Claude Code hook events, not a script. The crew:
+Crew Cottage is a 2D pixel-art office that runs on your own machine. Kasey, the orchestrator, stands in the middle of an octagon meeting table with his crew of AI agents gathered round it, and watches them work, live. The crew moves because of real Claude Code hook events, not a script. The crew:
 
 | Desk | Model |
 | --- | --- |
@@ -45,11 +45,12 @@ This adds HTTP hooks to `~/.claude/settings.json`. Claude sessions read hooks wh
 npm run unhooks
 ```
 
-No hooks yet? Open http://127.0.0.1:4517/?demo=1 to watch a scripted 56 second demo that restarts when it ends. It needs no hook events.
+No hooks yet? Open http://127.0.0.1:4517/?demo=1 to watch a scripted 64 second demo that restarts when it ends. It needs no hook events.
 
 ## What you see
 
-- **Handoffs.** When Kasey sends work to a crew member, she walks over to the desk. The agent then works at its desk.
+- **The meeting table.** Idle crew members stand at their own side of the octagon table, with Kasey in the hole in the middle. The eighth side, nearest you, is a gate.
+- **Handoffs.** When Kasey sends work to a crew member at the table, he hands it across and the agent walks to its desk to do the work. If the agent is already at its desk, he walks out through the gate to visit. When the work is done the agent celebrates and walks back to the table.
 - **Tool bubbles.** The agent's speech bubble shows the tool it is using right now, such as `Read` with a file name. With no tool in flight it says "thinking".
 - **x2.** If two runs of the same agent are open at once, the desk shows `x2` (or `x3`, and so on).
 - **Several sessions.** Each open Claude Code session appears in Kasey's bubble with its project name (the folder name of its working directory). A session leaves the bubble after 15 minutes with no events and no open runs.

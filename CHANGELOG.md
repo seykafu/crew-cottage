@@ -19,6 +19,8 @@ All notable changes to Crew Cottage are listed here. The format follows [Keep a 
 - Day, twilight and night on the Toronto clock, with `?hour=` to preview.
 - `?demo=1` scripted demo (`public/demo.js`).
 - Optional art and audio through `public/assets/manifest.json`, with per-item procedural fallback, `?procedural=1` and `npm run check-assets`.
+- A bigger room built round an octagon meeting table: Kasey stands in the hole, each crew member has a side, and agents walk to their desks to work and back when done. The chalkboard writing always fits the slate.
+- Kasey redrawn as he looks: short black hair, round glasses, charcoal jacket.
 - Hub mode (`npm run hub`, `npm run hooks -- --hub`): one office for several of your devices over Tailscale, with a token for hooks and one-time pairing codes for browsers. Off by default. See `docs/DEVICES.md`.
 - The local port always refuses requests that carry reverse-proxy headers, and the data folder is private to your user.
 - Double-resolution art (`scale: 2` in the manifest): 32x48 characters with six-frame walks, a brick-and-timber city office with optional decor tiles, and a chair at every desk.
