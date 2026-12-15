@@ -1,7 +1,7 @@
 import { createPanel } from './panel.js'
 
 // The animation model and the demo script are classic scripts loaded before this module.
-const { layout, advance, effectsCursor, truncate, TILE } = globalThis.CrewAnim
+const { layout, characterPosition, chairPositions, advance, effectsCursor, truncate, TILE } = globalThis.CrewAnim
 export { layout }
 
 const canvas = document.querySelector('main > canvas')
@@ -231,6 +231,14 @@ const props = {
   artist: ['prop_easel', 9, -22], composer: ['prop_keyboard', 9, -9]
 }
 
+function chair(x, y) {
+  if (tile('chair', x, y)) return
+  const p = brush(ctx, x, y)
+  p(ink, 0, 0, 16, 16)
+  p(leaf, 1, 1, 14, 12)
+  p('#85a778', 2, 2, 12, 2)
+}
+
 function desk(id, x, y, lit) {
   const wide = id === 'kasey'
   const w = wide ? 42 : 28
@@ -248,11 +256,6 @@ function desk(id, x, y, lit) {
     p('#a65e3f', 1 - w, -3, 2 * w - 2, 1)
   }
   if (id === 'visitor') {
-    if (!tile('chair', x - 8, y + 1)) {
-      p(ink, -8, 1, 16, 16)
-      p(leaf, -7, 2, 14, 12)
-      p('#85a778', -6, 3, 12, 2)
-    }
     p(paper, 12, -6, 10, 6)
     return
   }
@@ -668,9 +671,15 @@ function render() {
   const things = []        // desks and people, drawn back to front
   const names = []         // [text, x, y, key]
   const overlay = []       // bubbles, badges and marks, drawn over the evening light
-  const person = (id, key, pose, frame, dir, x, y) => {
-    things.push({ z: y + 24, draw: () => drawSprite('character', id, pose, frame, dir, x, y) })
-    hits.push({ x, y, w: 16, h: 24, key })
+  const person = (id, actor, left, top) => {
+    const { pose, frame, dir } = actor
+    const { x, y, z } = characterPosition(left, top, pose)
+    things.push({ z, draw: () => drawSprite('character', id, pose, frame, dir, x, y) })
+    hits.push({ x, y, w: 16, h: 24, key: id })
+    return { x, y, z }
+  }
+  for (const { x, y, z } of chairPositions(scene)) {
+    things.push({ z, draw: () => chair(x, y) })
   }
   for (const [id, station] of Object.entries(layout.stations)) {
     const x = station.desk[0] * TILE + 8, y = station.desk[1] * TILE + 8
@@ -682,14 +691,13 @@ function render() {
   roster.forEach((member, i) => {
     if (member.id === 'kasey') return
     const [c, row] = layout.stations[member.id].seat
-    const x = c * TILE, y = row * TILE - 13
     const a = scene.actors[member.id] ??
       { pose: 'idle', frame: still ? 0 : Math.floor((scene.t + i * 370) / 950) % 2, dir: 'down' }
-    person(member.id, member.id, a.pose, a.frame, a.dir, x, y)
-    names.push([a.label || member.label, x + 8, y + 26, member.id])
+    const { x, y, z } = person(member.id, a, c * TILE, row * TILE)
+    names.push([a.label || member.label, x + 8, z + 2, member.id])
     if (a.helper) {
       const side = c < 10 ? x - 9 : x + 17
-      things.push({ z: y + 25, draw: () => drawSprite('helper', member.id, 'sit', a.frame, 'down', side, y + 12) })
+      things.push({ z: z + 1, draw: () => drawSprite('helper', member.id, 'sit', a.frame, 'down', side, y + 12) })
     }
     if (a.puff != null) overlay.push(() => drawSprite('puff', member.id, 'idle', Math.floor(a.puff * 4), 'down', x + 2, y - 8))
     if (a.bubble) overlay.push(() => bubble(a.bubble, x + 8, y - 3))
@@ -702,18 +710,16 @@ function render() {
   })
 
   const kasey = scene.kasey
-  const kx = Math.round(kasey.x), ky = Math.round(kasey.y) - 13
-  person('kasey', 'kasey', kasey.pose, kasey.frame, kasey.dir, kx, ky)
+  const { x: kx, y: ky, z: kz } = person('kasey', kasey, Math.round(kasey.x), Math.round(kasey.y))
   // Her name stays at her seat, so it does not cover the desk she is visiting.
-  if (!kasey.job) names.push([roster.find(member => member.id === 'kasey')?.label ?? 'Kasey', kx + 8, ky + 26, 'kasey'])
+  if (!kasey.job) names.push([roster.find(member => member.id === 'kasey')?.label ?? 'Kasey', kx + 8, kz + 2, 'kasey'])
   if (kasey.bubble) overlay.push(() => projects(kasey.bubble, kx + 19, ky - 13))
   if (kasey.alert) overlay.push(() => drawSprite('alert', 'kasey', 'idle', 0, 'down', kx + 5, ky - 12 + scene.bob))
 
   let spoken = false, seated = false
   for (const visitor of scene.visitors) {
-    const x = Math.round(visitor.x), y = Math.round(visitor.y) - 13
-    person('visitor', 'visitor', visitor.pose, visitor.frame, visitor.dir, x, y)
-    names.push([truncate(visitor.label || 'Visitor', 7), x + 8, y + 26, 'visitor'])
+    const { x, y, z } = person('visitor', visitor, Math.round(visitor.x), Math.round(visitor.y))
+    names.push([truncate(visitor.label || 'Visitor', 7), x + 8, z + 2, 'visitor'])
     seated = seated || visitor.slot === 0
     if (visitor.puff != null) overlay.push(() => drawSprite('puff', 'visitor', 'idle', Math.floor(visitor.puff * 4), 'down', x + 2, y - 8))
     // Standing visitors are close together, so only the first one gets its bubble drawn.

@@ -338,3 +338,35 @@ test('epoch change discards walking scene, celebrations and queued effects', () 
   context.receive(next)
   assert.deepEqual(context.scene,advance(null,next,[],0))
 })
+
+test('each desk keeps one chair behind its occupant, including the table and hot desk', () => {
+  const crew = Object.keys(layout.stations).filter(anim.isCrew)
+  const empty = anim.initialScene()
+  empty.kasey.pose = 'walk'
+  empty.visitors.push({ slot: 1, pose: 'idle' })
+  const busy = advance(null, snapshot({
+    actors: crew.map(key => actor(key, { status: 'working', count: 2 })),
+    visitors: [{ slot: 0, runId: 'guest' }, { slot: 1, runId: 'standing' }]
+  }), [], 0, true)
+  busy.kasey.pose = 'sit'
+
+  const stations = Object.values(layout.stations)
+  for (const scene of [empty, busy]) {
+    const chairs = anim.chairPositions(scene)
+    assert.equal(chairs.length, stations.length)
+    for (const { seat: [c, row] } of stations) {
+      const x = c * anim.TILE, y = row * anim.TILE
+      const chair = chairs.find(p => p.x === x && p.y === y - (scene === busy ? 5 : 7))
+      assert.ok(chair, `missing chair at ${c},${row}`)
+      const person = anim.characterPosition(x, y, scene === busy ? 'sit' : 'idle')
+      assert.ok(chair.z < person.z)
+      if (scene === busy) assert.equal(chair.y - person.y, 10)
+    }
+  }
+})
+
+test('only sitting raises the sprite and leaves its floor depth unchanged', () => {
+  for (const pose of ['idle', 'walk', 'celebrate', 'sit']) {
+    assert.deepEqual(anim.characterPosition(32, 80, pose), { x: 32, y: pose === 'sit' ? 65 : 67, z: 91 })
+  }
+})

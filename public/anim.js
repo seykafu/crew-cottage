@@ -84,6 +84,23 @@
 
   // ---- Floor plan ----
 
+  // Keep depth tied to the floor even when the sprite sits higher.
+  function characterPosition(x, y, pose) {
+    return { x, y: y - (pose === 'sit' ? 15 : 13), z: y + 11 }
+  }
+
+  function chairPositions(scene) {
+    return Object.entries(layout.stations).map(([id, station]) => {
+      let seated = scene.actors[id]?.pose === 'sit'
+      if (id === 'kasey') seated = scene.kasey.pose === 'sit'
+      if (id === 'visitor') seated = scene.visitors.some(v => v.slot === 0 && v.pose === 'sit')
+      const [c, row] = station.seat
+      const y = row * TILE
+      // Pull the chair two pixels out from the desk, behind the sitter's shoulders.
+      return { x: c * TILE, y: y - (seated ? 5 : 7), z: y + 9 }
+    })
+  }
+
   const blocked = new Set()
   for (const [id, station] of Object.entries(layout.stations)) {
     const half = id === 'kasey' ? 2 : 1
@@ -532,7 +549,7 @@
 
   return {
     TILE, EFFECT_TTL_MS, SPEED, GIVE_MS, CELEBRATE_MS, PUFF_MS, STEP_MS, MAX_WAITING, BUBBLE_CHARS, VISIBLE_SLOTS,
-    layout, effectsCursor, advance, initialScene, findPath, isBlocked, standTile, anchor,
+    layout, characterPosition, chairPositions, effectsCursor, advance, initialScene, findPath, isBlocked, standTile, anchor,
     bubbleLine, kaseyBubble, truncate, isCrew
   }
 })
