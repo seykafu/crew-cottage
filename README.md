@@ -25,7 +25,7 @@ Both screenshots are from the built-in demo (`?demo=1`) with the hour set by `?h
 
 ## Quick start
 
-You need Node.js 18 or newer.
+You need Node.js 18.13 or newer.
 
 ```
 npm start
