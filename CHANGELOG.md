@@ -6,6 +6,10 @@ All notable changes to Crew Cottage are listed here. The format follows [Keep a 
 
 ### Added
 
+- Idle gags at the meeting table: each crew member, Kasey, the cat and the dog has its own small animations (a wrench toss, drifting notes, a constellation, a clipboard tick, a tail wag) plus shared ones (hop, stretch, look, spin, nod off, foot tap), one every 20 to 60 seconds and never more than two at once. Neighbours wave when someone comes back from a desk.
+- Working phases at the desk: "thinking" with cycling dots, "waiting" with an hourglass while a child run is open, trade-specific motes while a tool runs, a sparkle when a tool finishes and confetti when a run finishes.
+- `?calm=1` for a still room; reduced motion switches the same things off.
+- `npm run autostart` and `npm run unautostart`: a macOS LaunchAgent that starts the office at login and restarts it after a crash.
 - Hook installer: `npm run hooks` and `npm run unhooks` edit `~/.claude/settings.json`, with `--port`, `--dry-run`, timestamped backups and an ownership header (`bin/hooks.js`, `lib/hooks-config.js`).
 - Event model and state machine: `normalize`, a pure `reduce` and `snapshot` turn hook events into runs, sessions, effects and a log (`lib/`).
 - Handoffs, tool bubbles, `x2` for parallel runs, a red "!" for notifications and "lost track" timeouts.

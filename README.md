@@ -141,6 +141,7 @@ Each hook looks like this:
 | `?hour=N` | page URL | Pretend it is hour `N` (0 to 23) in Toronto. Useful for seeing day, twilight and night. | real time |
 | `?demo=1` | page URL | Play a scripted demo instead of connecting to the server. | off |
 | `?procedural=1` | page URL | Ignore any art and audio assets and draw everything procedurally. | off |
+| `?calm=1` | page URL | A still room: no idle gags, particles, thought-bubble dots or confetti. Walking and handoffs stay. | off |
 
 If you change the server port, run `npm run hooks -- --port N` so the hooks point at it.
 
@@ -207,7 +208,7 @@ The recorder redacts as it writes. Home paths and your user name become `/home/u
 
 - The crew list is keyboard friendly. Tab into it, then use Up and Down to move between people, Home and End to jump to the first and last, and Enter or Space to select.
 - The selected person is marked with `aria-pressed` and `aria-current`. "Today's board" and "Sound" are real buttons with `aria-pressed`.
-- With reduced motion turned on in your system settings, people do not walk or bob, and the scene redraws only when something changes. CSS transitions are off.
+- With reduced motion turned on in your system settings, people do not walk or bob, and the scene redraws only when something changes. CSS transitions are off. The idle gags, desk particles and confetti are off too; add `?calm=1` to switch only those off.
 
 ## Project layout
 
