@@ -5,6 +5,8 @@
   "engines": { "node": ">=18.13" },
   "scripts": {
     "start": "node server.js",
+    "autostart": "node bin/autostart.js install",
+    "unautostart": "node bin/autostart.js uninstall",
     "hooks": "node bin/hooks.js install",
     "unhooks": "node bin/hooks.js uninstall",
     "hub": "node bin/hub.js",

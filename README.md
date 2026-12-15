@@ -47,6 +47,14 @@ npm run unhooks
 
 No hooks yet? Open http://127.0.0.1:4517/?demo=1 to watch a scripted 64 second demo that restarts when it ends. It needs no hook events.
 
+## Start at login
+
+On macOS only, stop any running `npm start` with Ctrl+C, then run `npm run autostart`. This installs a per-user LaunchAgent that starts the office now and at login, and restarts it after a crash. Running the command again reloads the job even if the plist is unchanged.
+
+Run `node bin/autostart.js status` to check the plist, loaded job and port. Both output streams go to `~/.crew-cottage/office.log` (or `$CREW_COTTAGE_HOME/office.log` if set during installation).
+
+Run `npm run unautostart` to stop the office and remove the LaunchAgent. Your hooks and log stay in place.
+
 ## What you see
 
 - **The meeting table.** Idle crew members stand at their own side of the octagon table, with Kasey in the hole in the middle. The eighth side, nearest you, is a gate.
