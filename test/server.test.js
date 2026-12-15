@@ -52,7 +52,8 @@ test('local cottage server', async t => {
   const post = async body => {
     const response = await fetch(base + '/hook', { method: 'POST', body })
     assert.equal(response.status, 200)
-    assert.deepEqual(await response.json(), {})
+    assert.equal(response.headers.get('content-length'), '0')
+    assert.equal(await response.text(), '')
   }
   const payload = { hook_event_name: 'Start', cwd: '/work/project' }
   await post(JSON.stringify(payload, null, 2))

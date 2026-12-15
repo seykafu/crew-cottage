@@ -41,12 +41,15 @@ function createServer(options = {}) {
   let writes = Promise.resolve()
 
   function hook(req, res) {
+    function acknowledge() {
+      if (!res.writableEnded) res.writeHead(200, { 'Content-Length': 0 }).end()
+    }
     const chunks = []
     let size = 0
     req.on('data', chunk => {
       size += chunk.length
       if (size <= 1024 * 1024) chunks.push(chunk)
-      else if (!res.writableEnded) json(res, {})
+      else acknowledge()
     })
     req.on('end', () => {
       if (res.writableEnded) return
@@ -55,7 +58,7 @@ function createServer(options = {}) {
       try {
         payload = JSON.parse(body)
       } catch {
-        return json(res, {})
+        return acknowledge()
       }
       const line = '{"receivedAt":"' + new Date().toISOString() + '","payload":' +
         body.replace(/[\r\n]/g, '') + '}\n'
@@ -66,10 +69,10 @@ function createServer(options = {}) {
       }).catch(error => console.error('Event log:', error.message))
       state.applyEvent(payload)
       // Normally acknowledge after the append, but never wait on a slow disk.
-      const timer = setTimeout(() => json(res, {}), 50)
+      const timer = setTimeout(acknowledge, 50)
       writes.then(() => {
         clearTimeout(timer)
-        if (!res.writableEnded) json(res, {})
+        acknowledge()
       })
       const update = message()
       for (const client of clients) client.write(update)
