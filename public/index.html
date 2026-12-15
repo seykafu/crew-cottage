@@ -6,6 +6,8 @@
   <title>Crew Cottage</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/anim.js"></script>
+  <script defer src="/demo.js"></script>
   <script type="module" src="/game.js"></script>
 </head>
 <body>
@@ -15,17 +17,21 @@
     <span role="status" id="connection">Connecting</span>
   </header>
   <main>
-    <canvas width="320" height="208" aria-label="Kasey and seven crew members at work in a cottage office"></canvas>
+    <canvas width="320" height="208" role="img" aria-label="Kasey and her crew at work in a cottage office. The panel beside it lists what each of them is doing."></canvas>
     <aside id="panel">
-      <h2>The crew</h2>
-      <ul id="roster"></ul>
-      <section id="detail">
+      <h2 id="crew-heading">The crew</h2>
+      <ul id="roster" aria-labelledby="crew-heading"></ul>
+      <button type="button" id="board-button" aria-pressed="false">Today's board</button>
+      <section id="detail" aria-labelledby="name">
         <h2 id="name">Kasey</h2>
         <p id="prop"></p>
-        <dl>
-          <dt>Events</dt><dd id="count">0</dd>
-          <dt>Last event</dt><dd id="last">—</dd>
-        </dl>
+        <div id="runs"></div>
+        <div id="history"></div>
+      </section>
+      <section id="activity" aria-labelledby="log-heading">
+        <h3 id="log-heading">Live log</h3>
+        <ol id="log"></ol>
+        <p id="events"><span id="count">0</span> hook events</p>
       </section>
     </aside>
   </main>
