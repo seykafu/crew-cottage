@@ -1,18 +1,8 @@
-// Tile coordinates [column, row]. Seats mark the tile under each character's feet.
-export const layout = {
-  door: [18, 2],
-  stations: {
-    builder:           { desk: [2, 4], seat: [2, 5] },
-    writer:            { desk: [7, 4], seat: [7, 5] },
-    researcher:        { desk: [12, 4], seat: [12, 5] },
-    visitor:           { desk: [16, 4], seat: [16, 5] },
-    kasey:             { desk: [9, 7], seat: [9, 8] },
-    artist:            { desk: [2, 10], seat: [2, 11] },
-    composer:          { desk: [7, 10], seat: [7, 11] },
-    codex:             { desk: [12, 10], seat: [12, 11] },
-    'deep-researcher': { desk: [17, 10], seat: [17, 11] }
-  }
-}
+import { createPanel } from '/panel.js'
+
+// The animation model and the demo script are classic scripts loaded before this module.
+const { layout, advance, effectsCursor, truncate, TILE } = globalThis.CrewAnim
+export { layout }
 
 const canvas = document.querySelector('main > canvas')
 const ctx = canvas.getContext('2d')
@@ -22,12 +12,29 @@ const clock = new Intl.DateTimeFormat('en-CA', {
 })
 const preview = new URLSearchParams(location.search).get('hour')
 const hour = () => /^(?:[01]?\d|2[0-3])$/.test(preview) ? Number(preview) : Number(clock.format(new Date()))
-let snapshot = null
-let displayedCount = 0
+const params = new URLSearchParams(location.search)
+const demoMode = params.get('demo') === '1'
+const fallbackRoster = [
+  { id: 'kasey', label: 'Kasey', model: null, prop: 'Clipboard' },
+  { id: 'builder', label: 'Builder', model: 'Fable', prop: 'Monitor' },
+  { id: 'writer', label: 'Writer', model: 'Sonnet', prop: 'Typewriter' },
+  { id: 'researcher', label: 'Researcher', model: 'Opus', prop: 'Books and magnifier' },
+  { id: 'deep-researcher', label: 'Deep Researcher', model: 'Fable', prop: 'Candle, globe and star chart' },
+  { id: 'artist', label: 'Artist', model: 'Sonnet', prop: 'Easel' },
+  { id: 'composer', label: 'Composer', model: 'Sonnet', prop: 'Keyboard' },
+  { id: 'codex', label: 'Codex', model: 'Astra/Sol', prop: 'Terminal' }
+]
+let snapshot = {}
+let scene = null
+let cursor = null
+let queued = []          // effects waiting for the next tick
+let last = performance.now()
+let hits = []            // clickable boxes from the last render: { x, y, w, h, key }
 let roster = []
+let panel = null
 
 function resize() {
-  const space = innerWidth - (innerWidth >= 960 ? 320 : 24)
+  const space = innerWidth - (innerWidth >= 960 ? 372 : 24)
   const scale = Math.max(1, Math.floor(space / 320))
   canvas.style.width = 320 * scale + 'px'
   canvas.style.height = 208 * scale + 'px'
@@ -96,9 +103,7 @@ function room(night, twilight) {
   // Chalkboard and pinboard
   r(wood, 69, 7, 53, 32)
   r(dark, 71, 9, 49, 28)
-  ctx.font = '8px monospace'
-  ctx.fillStyle = paper
-  ctx.fillText('Today', 83, 18)
+  chalkboard()
   r(paper, 107, 36, 5, 1)
   r(wood, 130, 6, 76, 33)
   r('#c67b47', 132, 8, 72, 29)
@@ -407,118 +412,376 @@ const characters = {
       for (const a of [5, 10]) p('#70ffe3', a + turn * 2, 7, 1, 2)
       p('#70ffe3', 7 + turn, 10, 2, 1)
     })
+  },
+  visitor(c, x, y, pose, frame, direction) {
+    character('visitor', c, x, y, pose, frame, direction, '#6f5a4c', '#8f959d', tan, (p, back) => {
+      // Grey hoodie with the hood down, and a lanyard with a badge.
+      p('#737981', 3, 12, 10, 2)
+      if (back) return p('#737981', 4, 10, 8, 4)
+      for (const a of [6, 9]) p('#2f8f86', a, 13, 1, 3)
+      p(paper, 6, 16, 4, 3)
+      p(dark, 7, 17, 2, 1)
+    })
   }
 }
 
+// A second pair of hands when one desk has two or more runs: [hair, shirt, skin].
+const helperLooks = {
+  builder: ['#d65324', '#3674b7', peach], writer: ['#261e2b', '#8c3046', brown],
+  researcher: ['#abb2b4', '#d79b23', tan], 'deep-researcher': ['#603880', '#147877', peach],
+  artist: ['#f087a3', paper, tan], composer: ['#5a3023', '#838437', brown],
+  codex: ['#d7e9e3', '#a4cad1', '#17354a'], visitor: ['#6f5a4c', '#8f959d', tan]
+}
+function helper(id, x, y, frame) {
+  const [hair, shirt, skin] = Object.hasOwn(helperLooks, id) ? helperLooks[id] : helperLooks.visitor
+  const p = brush(ctx, x, y + frame % 2)
+  p(hair, 1, 0, 6, 2)
+  p(skin, 1, 2, 6, 3)
+  for (const a of [2, 5]) {
+    p(id === 'codex' ? '#70ffe3' : '#301f2b', a, 3)
+    p(dark, a, 9, 2, 3 - frame % 2)
+  }
+  p(shirt, 0, 5, 8, 4)
+  p(paper, 3, 6 + frame % 2, 3, 2)
+}
+
+function sheet(x, y) {
+  const p = brush(ctx, x, y)
+  p('#63303977', 1, 1, 5, 6)
+  p(paper, 0, 0, 5, 6)
+  p('#cc9f75', 1, 1, 3, 1)
+  p('#cc9f75', 1, 3, 2, 1)
+}
+
+function puff(x, y, frame) {
+  const p = brush(ctx, x, y - frame * 2)
+  p('#d2d4d6', 2 - frame, 4, 4, 3)
+  p('#aeb2b6', 7 + frame, 5, 3, 3)
+  if (frame < 3) p('#d2d4d6', 5, 1 - frame, 3, 2)
+}
+
+function alertMark(x, y) {
+  const p = brush(ctx, x, y)
+  p(ink, 0, 0, 5, 10)
+  p('#e8473a', 1, 1, 3, 5)
+  p('#e8473a', 1, 7, 3, 2)
+  p('#ff9c86', 1, 1, 1, 2)
+}
+
 // Three by five lettering keeps even the longest name on the pixel grid.
-const glyphs = {
+const glyphs = new Map(Object.entries({
   A:'25755', B:'65656', C:'34443', D:'65556', E:'74647', F:'74644',
   G:'34553', H:'55755', I:'72227', J:'11152', K:'55655', L:'44447',
   M:'57755', N:'57775', O:'25552', P:'65644', Q:'25573', R:'65655',
   S:'34216', T:'72222', U:'55557', V:'55552', W:'55775', X:'55255',
-  Y:'55222', Z:'71247', ' ':'00000'
-}
-function label(text, x, y) {
-  const left = x - text.length * 2
-  r('#432932ed', left - 2, y - 2, text.length * 4 + 3, 9)
-  Array.from(text.toUpperCase()).forEach((letter, i) => {
-    const rows = glyphs[letter] || glyphs[' ']
+  Y:'55222', Z:'71247', ' ':'00000',
+  0:'75557', 1:'26227', 2:'71747', 3:'71717', 4:'55711',
+  5:'74717', 6:'74757', 7:'71122', 8:'75757', 9:'75717',
+  '.':'00002', ',':'00024', ':':'02020', ';':'02024', '!':'22202', '?':'71202',
+  '+':'02720', '-':'00700', '_':'00007', '/':'11244', '\\':'44211', '|':'22222',
+  '(':'12221', ')':'42224', '[':'64446', ']':'31113', '<':'12421', '>':'42124',
+  "'":'22000', '"':'55000', '`':'42000', '*':'05250', '#':'57575', '=':'07070',
+  '%':'51245', '&':'25256', '@':'75745', '~':'03600', '$':'36736', '…':'00005'
+}))
+const letters = text => Array.from(String(text).toUpperCase())
+const textWidth = text => Math.max(0, letters(text).length * 4 - 1)
+function write(text, x, y, color) {
+  letters(text).forEach((letter, i) => {
+    const rows = glyphs.get(letter) ?? glyphs.get('?')
     for (let j = 0; j < 5; j++) {
       for (let k = 0; k < 3; k++) {
-        if (rows[j] & (4 >> k)) r(paper, left + i * 4 + k, y + j)
+        if (rows[j] & (4 >> k)) r(color, x + i * 4 + k, y + j)
       }
     }
   })
 }
-
-function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
-  if (kind === 'character') characters[id](target, x, y, pose, frame, direction)
-  if (kind === 'cat') cat(x, y, frame)
-  if (kind === 'desk') desk(id, x, y)
+function label(text, x, y, chosen) {
+  const left = Math.max(2, Math.min(317 - textWidth(text), x - letters(text).length * 2))
+  r('#432932ed', left - 2, y - 2, textWidth(text) + 4, 9)
+  write(text, left, y, chosen ? gold : paper)
 }
 
-function render(time) {
+// One line of speech over a head. `cx` is the speaker's middle, `bottom` the tail's root.
+function bubble(line, cx, bottom) {
+  const edge = line.dim ? '#7d7377' : ink, fill = line.dim ? '#b9b3a8' : paper
+  const w = textWidth(line.text) + 6
+  const x = Math.max(1, Math.min(319 - w, Math.round(cx - w / 2)))
+  const y = bottom - 9
+  r(edge, x + 1, y, w - 2, 9)
+  r(edge, x, y + 1, w, 7)
+  r(fill, x + 1, y + 1, w - 2, 7)
+  r(edge, cx - 1, bottom, 3, 1)
+  r(edge, cx, bottom + 1, 1, 1)
+  r(fill, cx - 1, bottom - 1, 3, 1)
+  write(line.text, x + 3, y + 2, line.dim ? '#6a5f63' : ink)
+}
+
+// Kasey's list of projects, to the right of her head.
+const dots = { busy: '#4f9d5d', idle: '#b9a98f', alert: '#e8473a' }
+function projects(list, x, y) {
+  const rows = list.lines.map(line => line.text).concat(list.more ? ['+' + list.more] : [])
+  const w = Math.max(...rows.map(textWidth)) + 11
+  const h = rows.length * 7 + 3
+  const left = Math.min(x, 319 - w)
+  r(ink, left + 1, y, w - 2, h)
+  r(ink, left, y + 1, w, h - 2)
+  r(paper, left + 1, y + 1, w - 2, h - 2)
+  r(ink, left - 1, y + 5, 1, 3)
+  r(ink, left - 2, y + 6, 1, 1)
+  r(paper, left, y + 5, 1, 3)
+  rows.forEach((row, i) => {
+    const line = list.lines[i]
+    if (line) r(dots[line.dot] ?? dots.idle, left + 3, y + 3 + i * 7, 3, 3)
+    write(row, left + 8, y + 2 + i * 7, ink)
+  })
+}
+
+// Today's counts in chalk: one letter per desk, X for Codex and V for visitors.
+const chalk = [
+  ['builder', 'B', '#8fbdf0'], ['writer', 'W', '#f09aae'], ['researcher', 'R', '#f4c95d'],
+  ['deep-researcher', 'D', '#79d6cd'], ['artist', 'A', '#f7b3c5'], ['composer', 'C', '#cfd078'],
+  ['codex', 'X', '#b5d8de'], ['visitor', 'V', '#d4d4d4']
+]
+const whole = (value, most) => Number.isFinite(value) ? Math.max(0, Math.min(most, Math.floor(value))) : 0
+function chalkboard() {
+  const board = snapshot.board && typeof snapshot.board === 'object' ? snapshot.board : {}
+  const counts = new Map()
+  for (const row of Array.isArray(board.rows) ? board.rows : []) {
+    if (row && typeof row.actor === 'string') counts.set(row.actor, whole(row.count, 99))
+  }
+  const total = String(whole(board.total, 999))
+  write('Today', 73, 11, paper)
+  write(total, 118 - textWidth(total), 11, gold)
+  r('#fff1cb40', 73, 17, 45, 1)
+  chalk.forEach(([key, letter, color], i) => {
+    const x = 73 + i % 3 * 16, y = 19 + Math.floor(i / 3) * 6
+    const count = counts.get(key) ?? 0
+    write(letter, x, y, color)
+    write(count ? String(count) : '-', x + 5, y, count ? paper : '#7f9a96')
+  })
+}
+
+// Every sprite goes through here, so sheet art can replace the procedural drawing later.
+function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
+  if (kind === 'character') {
+    const draw = Object.hasOwn(characters, id) ? characters[id] : characters.visitor
+    draw(target, x, y, pose, frame, direction)
+  }
+  if (kind === 'helper') helper(id, x, y, frame)
+  if (kind === 'cat') cat(x, y, frame)
+  if (kind === 'desk') desk(id, x, y)
+  if (kind === 'paper') sheet(x, y)
+  if (kind === 'puff') puff(x, y, frame)
+  if (kind === 'alert') alertMark(x, y)
+}
+
+function render() {
   const h = hour()
   const night = h >= 19 || h < 7
   const twilight = h === 7 || h === 18
+  const still = motion.matches
+  const chosen = panel?.selected
   room(night, twilight)
   for (const [x, y] of [[9, 57], [202, 59], [306, 105], [24, 137], [232, 155]]) plant(x, y)
   const lamps = [[76, 121], [290, 144], [121, 120]]
   for (const [x, y] of lamps.slice(0, 2)) lamp(x, y, false)
-  drawSprite('cat', 'cat', 'idle', Number(time % 6300 > 6100), 'left', 253, 126)
-  for (const [id, station] of Object.entries(layout.stations)) {
-    const [x, y] = station.desk
-    drawSprite('desk', id, 'idle', 0, 'down', x * 16 + 8, y * 16 + 8)
+  drawSprite('cat', 'cat', 'idle', Number(!still && scene.t % 6300 > 6100), 'left', 253, 126)
+
+  hits = [{ x: 69, y: 7, w: 53, h: 32, key: 'board' }]
+  const things = []        // desks and people, drawn back to front
+  const names = []         // [text, x, y, key]
+  const overlay = []       // bubbles, badges and marks, drawn over the evening light
+  const person = (id, key, pose, frame, dir, x, y) => {
+    things.push({ z: y + 24, draw: () => drawSprite('character', id, pose, frame, dir, x, y) })
+    hits.push({ x, y, w: 16, h: 24, key })
   }
-  roster.forEach(({ id, label: name }, i) => {
-    const [a, b] = layout.stations[id].seat
-    const x = a * 16, y = b * 16
-    const frame = motion.matches ? 0 : Math.floor((time + i * 370) / 950) % 2
-    drawSprite('character', id, 'idle', frame, 'down', x, y - 13)
-    label(name, x + 8, y + 13)
+  for (const [id, station] of Object.entries(layout.stations)) {
+    const x = station.desk[0] * TILE + 8, y = station.desk[1] * TILE + 8
+    things.push({ z: y + 16, draw: () => {
+      drawSprite('desk', id, 'idle', 0, 'down', x, y)
+      if (scene.actors[id]?.paper) drawSprite('paper', id, 'idle', 0, 'down', x - 14, y - 7)
+    } })
+  }
+  roster.forEach((member, i) => {
+    if (member.id === 'kasey') return
+    const [c, row] = layout.stations[member.id].seat
+    const x = c * TILE, y = row * TILE - 13
+    const a = scene.actors[member.id] ??
+      { pose: 'idle', frame: still ? 0 : Math.floor((scene.t + i * 370) / 950) % 2, dir: 'down' }
+    person(member.id, member.id, a.pose, a.frame, a.dir, x, y)
+    names.push([a.label || member.label, x + 8, y + 26, member.id])
+    if (a.helper) {
+      const side = c < 10 ? x - 9 : x + 17
+      things.push({ z: y + 25, draw: () => drawSprite('helper', member.id, 'sit', a.frame, 'down', side, y + 12) })
+    }
+    if (a.puff != null) overlay.push(() => drawSprite('puff', member.id, 'idle', Math.floor(a.puff * 4), 'down', x + 2, y - 8))
+    if (a.bubble) overlay.push(() => bubble(a.bubble, x + 8, y - 3))
+    if (a.badge) overlay.push(() => {
+      r(ink, x + 11, y, textWidth(a.badge) + 4, 9)
+      r(gold, x + 12, y + 1, textWidth(a.badge) + 2, 7)
+      write(a.badge, x + 13, y + 2, ink)
+    })
+    if (a.alert) overlay.push(() => drawSprite('alert', member.id, 'idle', 0, 'down', x + 5, y - (a.bubble ? 23 : 12) + scene.bob))
   })
-  label('Hot Desk', 264, 93)
+
+  const kasey = scene.kasey
+  const kx = Math.round(kasey.x), ky = Math.round(kasey.y) - 13
+  person('kasey', 'kasey', kasey.pose, kasey.frame, kasey.dir, kx, ky)
+  // Her name stays at her seat, so it does not cover the desk she is visiting.
+  if (!kasey.job) names.push([roster.find(member => member.id === 'kasey')?.label ?? 'Kasey', kx + 8, ky + 26, 'kasey'])
+  if (kasey.bubble) overlay.push(() => projects(kasey.bubble, kx + 19, ky - 13))
+  if (kasey.alert) overlay.push(() => drawSprite('alert', 'kasey', 'idle', 0, 'down', kx + 5, ky - 12 + scene.bob))
+
+  let spoken = false, seated = false
+  for (const visitor of scene.visitors) {
+    const x = Math.round(visitor.x), y = Math.round(visitor.y) - 13
+    person('visitor', 'visitor', visitor.pose, visitor.frame, visitor.dir, x, y)
+    names.push([truncate(visitor.label || 'Visitor', 7), x + 8, y + 26, 'visitor'])
+    seated = seated || visitor.slot === 0
+    if (visitor.puff != null) overlay.push(() => drawSprite('puff', 'visitor', 'idle', Math.floor(visitor.puff * 4), 'down', x + 2, y - 8))
+    // Standing visitors are close together, so only the first one gets its bubble drawn.
+    const speaks = visitor.bubble && visitor.mode === 'stay' && !spoken
+    if (speaks) {
+      spoken = true
+      overlay.push(() => bubble(visitor.bubble, x + 8, y - 3))
+    }
+    if (visitor.alert) overlay.push(() => drawSprite('alert', 'visitor', 'idle', 0, 'down', x + 5, y - (speaks ? 23 : 12) + scene.bob))
+  }
+  if (!seated) names.unshift(['Hot Desk', 264, 93, 'visitor'])
+  if (scene.extraVisitors) names.push(['+' + scene.extraVisitors, 304, 109, 'visitor'])
+
+  things.sort((a, b) => a.z - b.z)
+  for (const thing of things) thing.draw()
+  for (const [text, x, y, key] of names) label(text, x, y, key === chosen)
   if (night || twilight) {
     r(night ? '#1e205c55' : '#ff70352b', 0, 0, 320, 208)
     for (const [x, y] of lamps) lamp(x, y, true)
   }
-  if (!snapshot || snapshot.eventCount === displayedCount) return
-  displayedCount = snapshot.eventCount
-  document.querySelector('#count').textContent = snapshot?.eventCount ?? 0
-  document.querySelector('#last').textContent = snapshot?.lastEvent?.hook_event_name ?? '—'
-}
-
-function showRoster() {
-  const list = document.querySelector('#roster')
-  for (const member of roster) {
-    const item = document.createElement('li')
-    const button = document.createElement('button')
-    const icon = document.createElement('canvas')
-    icon.width = 16
-    icon.height = 24
-    icon.setAttribute('aria-hidden', 'true')
-    drawSprite('character', member.id, 'idle', 0, 'down', 0, 0, icon.getContext('2d'))
-    const model = document.createElement('small')
-    model.textContent = member.model ?? 'Lead'
-    button.textContent = member.label
-    button.prepend(icon)
-    button.append(model)
-    button.setAttribute('aria-pressed', member.id === 'kasey')
-    button.onclick = () => {
-      for (const other of list.querySelectorAll('button')) {
-        other.setAttribute('aria-pressed', other === button)
-      }
-      document.querySelector('#name').textContent = member.label
-      document.querySelector('#prop').textContent = member.prop
-    }
-    item.append(button)
-    list.append(item)
+  for (const flying of scene.papers) {
+    drawSprite('paper', 'kasey', 'idle', 0, 'down', Math.round(flying.x), Math.round(flying.y))
   }
-  list.querySelector('button').click()
+  for (const draw of overlay) draw()
 }
 
-function draw() {
-  render(motion.matches ? 0 : performance.now())
+// The audio milestone plugs in here: window.CrewCottageAudio = { play(name, detail) {} }.
+function play(sounds) {
+  for (const sound of sounds) {
+    try {
+      window.CrewCottageAudio?.play(sound.name, sound)
+    } catch (error) {
+      console.warn('Audio hook:', error)
+    }
+  }
+}
+
+// Advances the scene by the real time since the last tick, in steps of at most 100 ms.
+function tick() {
+  const now = performance.now()
+  let left = Math.min(Math.max(now - last, 0), 2000)
+  last = now
+  let effects = queued
+  queued = []
+  do {
+    const dt = Math.min(left, 100)
+    scene = advance(scene, snapshot, effects, dt, motion.matches)
+    play(scene.sounds)
+    effects = []
+    left -= dt
+  } while (left > 0)
+  render()
+}
+
+function receive(value) {
+  snapshot = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  const step = effectsCursor(cursor, snapshot)
+  cursor = step.cursor
+  queued.push(...step.play)
+  panel?.update(snapshot, step.play)
+  tick()
 }
 
 const connection = document.querySelector('#connection')
-const events = new EventSource('/events')
-events.onopen = () => {
-  connection.textContent = 'Connected'
-  connection.classList.add('online')
+function online(text, on) {
+  connection.textContent = text
+  connection.classList.toggle('online', on)
 }
-events.onerror = () => {
-  connection.textContent = 'Disconnected'
-  connection.classList.remove('online')
+
+let demoHistory = {}
+function playDemo() {
+  const demo = globalThis.CrewDemo.build(Date.now())
+  for (const frame of demo.frames) {
+    setTimeout(() => {
+      demoHistory = frame.history
+      receive(frame.snapshot)
+    }, frame.at)
+  }
+  setTimeout(playDemo, demo.duration)
 }
-events.addEventListener('state', event => {
-  snapshot = JSON.parse(event.data)
-  draw()
+
+// `key` is always one of the roster ids below, never a string from a snapshot.
+async function loadHistory(key) {
+  if (!people.some(member => member.id === key)) return []
+  if (demoMode) return Object.hasOwn(demoHistory, key) ? demoHistory[key] : []
+  const response = await fetch('/api/history?actor=' + encodeURIComponent(key))
+  if (!response.ok) throw new Error('History request failed: ' + response.status)
+  const body = await response.json()
+  return Array.isArray(body?.entries) ? body.entries : []
+}
+
+function hitAt(event) {
+  const x = event.offsetX * 320 / canvas.clientWidth, y = event.offsetY * 208 / canvas.clientHeight
+  for (let i = hits.length - 1; i >= 0; i--) {
+    const hit = hits[i]
+    if (x >= hit.x && x < hit.x + hit.w && y >= hit.y && y < hit.y + hit.h) return hit
+  }
+  return null
+}
+canvas.addEventListener('click', event => {
+  const hit = hitAt(event)
+  if (hit?.key === 'board') panel.showBoard()
+  else if (hit) panel.select(hit.key)
+})
+canvas.addEventListener('mousemove', event => {
+  canvas.style.cursor = hitAt(event) ? 'pointer' : ''
 })
 
-roster = await (await fetch('/api/roster')).json()
-showRoster()
-draw()
-motion.addEventListener('change', draw)
-setInterval(() => { if (!motion.matches) draw() }, 100)
-setInterval(draw, 60000)
+try {
+  const response = await fetch('/api/roster')
+  const list = response.ok ? await response.json() : []
+  roster = (Array.isArray(list) ? list : []).filter(member =>
+    member && typeof member.id === 'string' && typeof member.label === 'string' &&
+    Object.hasOwn(layout.stations, member.id) && member.id !== 'visitor')
+} catch (error) {
+  console.warn('Roster:', error)
+}
+if (!roster.some(member => member.id === 'kasey')) roster = fallbackRoster
+// The roster owns the desks; visitors share the hot desk and one history.
+const people = roster.concat({ id: 'visitor', label: 'Visitors', model: null, prop: 'Hot desk' })
+
+panel = createPanel({
+  people,
+  loadHistory,
+  drawIcon: (id, icon) => drawSprite('character', id, 'idle', 0, 'down', 0, 0, icon.getContext('2d')),
+  onSelect: () => { if (scene) render() }
+})
+
+tick()
+if (demoMode) {
+  online('Demo', true)
+  playDemo()
+} else {
+  const events = new EventSource('/events')
+  events.onopen = () => online('Connected', true)
+  events.onerror = () => online('Disconnected', false)
+  events.addEventListener('state', event => {
+    try {
+      receive(JSON.parse(event.data))
+    } catch (error) {
+      console.warn('Snapshot:', error)
+    }
+  })
+}
+// With reduced motion nothing moves, so the scene is drawn only when something changes.
+motion.addEventListener('change', tick)
+setInterval(() => { if (!motion.matches) tick() }, 50)
+setInterval(tick, 60000)
