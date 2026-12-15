@@ -446,13 +446,28 @@ job.
 `tailscale serve`), `test/hub-cli.test.js`, `test/devices.test.js`, and the hub cases in
 `test/hooks.test.js`.
 
+## Tried on a real tailnet
+
+On 2026-12-15, on a Mac with the Standalone Tailscale app 1.106.6 as the hub, these worked through the
+real `https://<hub>.<tailnet>.ts.net` address, tested from the hub itself:
+
+- `tailscale serve --bg 4518` (it enables Serve and HTTPS for the tailnet on first use and prints the address);
+- the proxy passes the hub name through as `Host`: the office page redirects to `/pair`, and a direct
+  request to port 4518 with another Host is refused;
+- a hook post is refused with no token or a wrong one and accepted with the right one;
+- a pairing code works once, the cookie it sets opens the office, `/api/state` and the live stream,
+  and a cross-site request is refused.
+
+The first HTTPS request after `tailscale serve` can take several seconds while the certificate is issued.
+
+On the Standalone Mac app the `tailscale` command is not installed automatically: use Settings, CLI
+integration, "Install Now", or call `/Applications/Tailscale.app/Contents/MacOS/Tailscale` directly.
+
 ## Not yet tried on a real tailnet
 
-Tailscale is not installed on the machine this was built on, so these rest on Tailscale's and Claude
-Code's documentation, and on tests with simulated requests. Check them the first time you set up:
+These still rest on Tailscale's and Claude Code's documentation, and on tests with simulated requests:
 
-- the exact `tailscale serve --bg 4518`, `tailscale serve status` and `tailscale serve reset` commands
-  and what they print;
+- a second computer sending hooks, and a phone opening the office;
 - that the proxy passes the hub name through as `Host`, sets `X-Forwarded-Proto: https`, sets
   `Tailscale-User-Login` (needed only if you use `--login`), and marks Funnel traffic with
   `Tailscale-Funnel-Request`;
