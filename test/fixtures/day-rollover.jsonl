@@ -1,0 +1,4 @@
+{"synthetic":true}
+{"at":50340000,"payload":{"hook_event_name":"SubagentStop","session_id":"s","cwd":"/home/user/p","agent_id":"a","agent_type":"crew:writer","last_assistant_message":"report"}}
+{"at":50460000,"tick":true}
+{"at":50520000,"payload":{"hook_event_name":"SubagentStop","session_id":"s","cwd":"/home/user/p","agent_id":"b","agent_type":"crew:writer","last_assistant_message":"report"}}

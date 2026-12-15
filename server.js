@@ -34,15 +34,28 @@ async function serveFile(url, res) {
 
 function createServer(options = {}) {
   const port = options.port ?? Number(process.env.CREW_COTTAGE_PORT || 4517)
-  const home = options.home || process.env.CREW_COTTAGE_HOME || path.join(os.homedir(), '.crew-cottage')
-  const state = createState()
+  const home = options.userHome || os.homedir()
+  const dir = options.dir || options.home || process.env.CREW_COTTAGE_HOME || path.join(home, '.crew-cottage')
+  const timers = options.timers || { setTimeout, clearTimeout, setInterval, clearInterval }
+  const state = createState({ home, dir, now: options.now || Date.now, timers, fs, record: options.record })
   const clients = new Set()
   const message = () => 'event: state\ndata: ' + JSON.stringify(state.snapshot()) + '\n\n'
-  let writes = Promise.resolve()
+  state.onChange(() => {
+    const update = message()
+    for (const client of clients) client.write(update)
+  })
 
   function hook(req, res) {
     function acknowledge() {
       if (!res.writableEnded) res.writeHead(200, { 'Content-Length': 0 }).end()
+    }
+    if (req.headers.origin !== undefined) {
+      req.resume()
+      return res.writeHead(403, { 'Content-Length': 0 }).end()
+    }
+    if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+      req.resume()
+      return acknowledge()
     }
     const chunks = []
     let size = 0
@@ -60,38 +73,33 @@ function createServer(options = {}) {
       } catch {
         return acknowledge()
       }
-      const line = '{"receivedAt":"' + new Date().toISOString() + '","payload":' +
-        body.replace(/[\r\n]/g, '') + '}\n'
-      // Queue whole lines in arrival order, even for concurrent hooks.
-      writes = writes.then(async () => {
-        await fs.mkdir(home, { recursive: true })
-        await fs.appendFile(path.join(home, 'raw-events.jsonl'), line)
-      }).catch(error => console.error('Event log:', error.message))
+      acknowledge()
       state.applyEvent(payload)
-      // Normally acknowledge after the append, but never wait on a slow disk.
-      const timer = setTimeout(acknowledge, 50)
-      writes.then(() => {
-        clearTimeout(timer)
-        acknowledge()
-      })
-      const update = message()
-      for (const client of clients) client.write(update)
     })
   }
 
   const server = http.createServer((req, res) => {
+    const port = req.socket.localPort
+    if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) {
+      req.resume()
+      return res.writeHead(403, { 'Content-Length': 0 }).end()
+    }
     const url = req.url.split('?')[0]
     if (req.method === 'POST' && url === '/hook') return hook(req, res)
     if (req.method !== 'GET') return res.writeHead(405).end()
     if (url === '/api/state') return json(res, state.snapshot())
+    if (url === '/api/history') {
+      const params = new URLSearchParams(req.url.slice(url.length))
+      return json(res, state.history(params.get('actor') || ''))
+    }
     if (url === '/api/roster') return json(res, roster)
     if (url === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
       clients.add(res)
       res.write(message())
-      const timer = setInterval(() => res.write(': heartbeat\n\n'), 20000)
+      const timer = timers.setInterval(() => res.write(': heartbeat\n\n'), 20000)
       res.on('close', () => {
-        clearInterval(timer)
+        timers.clearInterval(timer)
         clients.delete(res)
       })
       return
@@ -101,11 +109,13 @@ function createServer(options = {}) {
 
   return {
     server,
-    listen() {
+    async listen() {
+      await state.init()
       return new Promise((resolve, reject) => {
-        server.once('error', reject)
+        const failed = error => state.close().then(() => reject(error), reject)
+        server.once('error', failed)
         server.listen(port, '127.0.0.1', () => {
-          server.off('error', reject)
+          server.off('error', failed)
           resolve(server.address())
         })
       })
@@ -116,13 +126,20 @@ function createServer(options = {}) {
         server.close(resolve)
         server.closeIdleConnections?.()
       })
-      await writes
+      await state.close()
     }
   }
 }
 
 if (require.main === module) {
-  createServer().listen().then(({ address, port }) => {
+  const app = createServer()
+  app.listen().then(({ address, port }) => {
+    const shutdown = () => app.close().catch(error => {
+      console.error(error.message)
+      process.exitCode = 1
+    })
+    process.once('SIGINT', shutdown)
+    process.once('SIGTERM', shutdown)
     console.log(`Crew Cottage at http://${address}:${port}`)
   })
 }

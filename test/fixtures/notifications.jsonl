@@ -1,0 +1,11 @@
+{"synthetic":true}
+{"at":0,"payload":{"hook_event_name":"Notification","session_id":"s","cwd":"/home/user/p","notification_type":"permission_prompt","message":"message"}}
+{"at":100,"payload":{"hook_event_name":"Notification","session_id":"s","cwd":"/home/user/p","notification_type":"permission_prompt","message":"message"}}
+{"at":200,"payload":{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Read","tool_input":{},"tool_use_id":"r"}}
+{"at":300,"payload":{"hook_event_name":"Notification","session_id":"s","cwd":"/home/user/p","notification_type":"agent_needs_input","message":"message","agent_id":"a","agent_type":"crew:writer"}}
+{"at":400,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Read","tool_input":{"file_path":"/home/user/notes.md"},"tool_use_id":"read","agent_id":"a","agent_type":"crew:writer"}}
+{"at":500,"payload":{"hook_event_name":"Notification","session_id":"s","cwd":"/home/user/p","notification_type":"idle_prompt","message":"message"}}
+{"at":600,"payload":{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/home/user/p","session_title":"Project"}}
+{"at":700,"payload":{"hook_event_name":"Notification","session_id":"s","cwd":"/home/user/p","notification_type":"elicitation_dialog","message":"message"}}
+{"at":800,"payload":{"hook_event_name":"Notification","session_id":"s","cwd":"/home/user/p","notification_type":"elicitation_complete","message":"message"}}
+{"at":900,"payload":{"hook_event_name":"Notification","session_id":"s","cwd":"/home/user/p","notification_type":"auth_success","message":"message"}}

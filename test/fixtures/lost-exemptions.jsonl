@@ -1,0 +1,7 @@
+{"synthetic":true}
+{"at":0,"payload":{"hook_event_name":"SubagentStart","session_id":"s","cwd":"/home/user/p","agent_id":"a","agent_type":"crew:writer"}}
+{"at":100,"payload":{"hook_event_name":"Notification","session_id":"s","cwd":"/home/user/p","notification_type":"agent_needs_input","message":"message","agent_id":"a","agent_type":"crew:writer"}}
+{"at":200,"payload":{"hook_event_name":"SubagentStart","session_id":"s","cwd":"/home/user/p","agent_id":"b","agent_type":"crew:builder"}}
+{"at":300,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Agent","tool_input":{"subagent_type":"Explore","description":"visit"},"tool_use_id":"nested","agent_id":"b","agent_type":"crew:builder"}}
+{"at":400,"payload":{"hook_event_name":"SubagentStart","session_id":"s","cwd":"/home/user/p","agent_id":"v","agent_type":"Explore"}}
+{"at":1860000,"tick":true}

@@ -1,0 +1,15 @@
+{"synthetic":true}
+{"at":0,"payload":{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/home/user/p","session_title":"Project"}}
+{"at":0,"payload":{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/home/user/p","session_title":"Project"}}
+{"at":100,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Agent","tool_input":{"subagent_type":"crew:writer","description":"Write"},"tool_use_id":"t"}}
+{"at":100,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Agent","tool_input":{"subagent_type":"crew:writer","description":"Write"},"tool_use_id":"t"}}
+{"at":200,"payload":{"hook_event_name":"SubagentStart","session_id":"s","cwd":"/home/user/p","agent_id":"a","agent_type":"crew:writer"}}
+{"at":200,"payload":{"hook_event_name":"SubagentStart","session_id":"s","cwd":"/home/user/p","agent_id":"a","agent_type":"crew:writer"}}
+{"at":300,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Read","tool_input":{"file_path":"/home/user/notes.md"},"tool_use_id":"read","agent_id":"a","agent_type":"crew:writer"}}
+{"at":300,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Read","tool_input":{"file_path":"/home/user/notes.md"},"tool_use_id":"read","agent_id":"a","agent_type":"crew:writer"}}
+{"at":400,"payload":{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Read","tool_input":{"file_path":"/home/user/notes.md"},"tool_use_id":"read","agent_id":"a","agent_type":"crew:writer"}}
+{"at":400,"payload":{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Read","tool_input":{"file_path":"/home/user/notes.md"},"tool_use_id":"read","agent_id":"a","agent_type":"crew:writer"}}
+{"at":500,"payload":{"hook_event_name":"SubagentStop","session_id":"s","cwd":"/home/user/p","agent_id":"a","agent_type":"crew:writer","last_assistant_message":"report"}}
+{"at":500,"payload":{"hook_event_name":"SubagentStop","session_id":"s","cwd":"/home/user/p","agent_id":"a","agent_type":"crew:writer","last_assistant_message":"report"}}
+{"at":600,"payload":{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Agent","tool_input":{"subagent_type":"crew:writer"},"tool_use_id":"t","tool_response":{"status":"completed","agentId":"a","content":[{"text":"content"}]}}}
+{"at":600,"payload":{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Agent","tool_input":{"subagent_type":"crew:writer"},"tool_use_id":"t","tool_response":{"status":"completed","agentId":"a","content":[{"text":"content"}]}}}

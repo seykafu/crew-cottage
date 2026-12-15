@@ -1,0 +1,2 @@
+{"synthetic":true}
+{"at":0,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Bash","tool_input":{"command":"/astra-build/scripts/task.sh spec.md --cwd wt --model sol","run_in_background":true},"tool_use_id":"bash"}}

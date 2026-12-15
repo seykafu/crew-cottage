@@ -1,0 +1,8 @@
+{"synthetic":true}
+{"at":0,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Bash","tool_input":{"command":"\"$CREW/scripts/codex.sh\" /home/user/s/job.md --tier astra --cwd .","run_in_background":true},"tool_use_id":"bash"}}
+{"at":100,"payload":{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Bash","tool_input":{"command":"\"$CREW/scripts/codex.sh\" /home/user/s/job.md --tier astra --cwd .","run_in_background":true},"tool_use_id":"bash"}}
+{"at":200,"file":{"path":"/home/user/s/job.result.json","text":"","mtimeAt":250}}
+{"at":300,"payload":{"hook_event_name":"Stop","session_id":"s","cwd":"/home/user/p","background_tasks":[{"type":"shell","command":"\"$CREW/scripts/codex.sh\" /home/user/s/job.md --tier astra --cwd .","status":"running"}]}}
+{"at":400,"payload":{"hook_event_name":"Stop","session_id":"s","cwd":"/home/user/p","background_tasks":[{"type":"shell","command":"\"$CREW/scripts/codex.sh\" /home/user/s/job.md --tier astra --cwd .","status":"completed"}]}}
+{"at":500,"poll":true}
+{"at":600,"poll":true}

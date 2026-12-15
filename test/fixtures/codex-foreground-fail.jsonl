@@ -1,0 +1,5 @@
+{"synthetic":true}
+{"at":0,"payload":{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/home/user/p","tool_name":"Bash","tool_input":{"command":"\"$CREW/scripts/codex.sh\" /home/user/s/job.md --tier astra --cwd .","run_in_background":false},"tool_use_id":"bash"}}
+{"at":100,"payload":{"hook_event_name":"PostToolUseFailure","session_id":"s","cwd":"/home/user/p","tool_name":"Bash","tool_input":{"command":"\"$CREW/scripts/codex.sh\" /home/user/s/job.md --tier astra --cwd .","run_in_background":false},"tool_use_id":"bash","error":"oops"}}
+{"at":200,"poll":true}
+{"at":300,"poll":true}
