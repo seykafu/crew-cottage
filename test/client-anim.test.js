@@ -736,7 +736,7 @@ test('epoch change discards walking scene, celebrations and queued effects', () 
     scene:advance(null,snapshot(),[handoff,handoff,{t:'done',actor:'writer',ok:true}],50),
     tick() { context.scene = advance(context.scene,context.snapshot,context.queued,0) }}
   assert.ok(context.scene.kasey.job)
-  require('node:vm').runInNewContext(source.match(/function receive\(value\) \{[\s\S]*?\n\}/)[0],context)
+  require('node:vm').runInNewContext(source.match(/function receive\(value, first\) \{[\s\S]*?\n\}/)[0],context)
   const next = snapshot({epoch:2})
   context.receive(next)
   assert.deepEqual(context.scene,advance(null,next,[],0))

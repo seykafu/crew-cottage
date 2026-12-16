@@ -249,8 +249,9 @@ const snapshot = {
     sessions: [{                               // not ended, and (lastAt within SESSION_ACTIVE_MS or has open runs),
       sid: 'sess-abc', project: 'crew-cottage', title: '',   // or ended with open codex runs; oldest first
       status: 'busy',                          // 'busy' | 'idle'
-      tool: { name: 'Bash', short: 'Bash', detail: 'git' }, // or null
-      openRuns: 2, alert: null                 // { kind, message, at } | null
+      tool: { name: 'Bash', short: 'Bash', detail: 'git', at: 0 }, // or null; `at` is when the call started
+      openRuns: 2, alert: null,                // { kind, message, at } | null
+      lastAt: 0                                // the session's newest event, its agents' included
     }]
   },
   actors: [{                                   // the six crew and codex, in roster order
@@ -269,7 +270,7 @@ const snapshot = {
   }],
   visitors: [{                                 // visitor runs in 'handed' or 'working', by slot
     runId: 'r9', slot: 0, label: 'Explore', project: 'crew-cottage', title: '...',
-    state: 'working', tool: null, alert: null
+    state: 'working', lastEventAt: 0, tool: null, alert: null
   }],
   board: {
     day: '2026-12-15', total: 7,
@@ -298,9 +299,17 @@ One-shot. Each has `id` (from `next.effect`, increasing, persisted so ids never 
 | `alert` | `target` (`'kasey'` or actor key), `runId` or null, `sid`, `kind` | an alert is set on a target that had none, or its kind changes |
 | `footstep` | `who` (`'kasey'` or `'visitor'`), `cause` (id of the effect it accompanies) | right after `handoff` with `from === 'kasey'`, `enter`, `leave` |
 
-Client cursor rules: keep `lastEffectId` and `epoch` in memory. On the first snapshot after page load, or when
-`epoch` changes, set `lastEffectId` to the largest id present and play nothing. Afterwards play effects with
+Client cursor rules: keep `lastEffectId` and `epoch` in memory. On the first snapshot of every connection (after
+page load, and after each reconnect of the event stream), or when `epoch` changes, set `lastEffectId` to the
+largest id present (never lower than it already is) and play nothing. Afterwards play effects with
 `id > lastEffectId` and `snapshot.now - at <= EFFECT_TTL_MS`, in id order, then advance the cursor.
+
+Why the first snapshot of a reconnect is treated like a page load: without it, a page that was away for less than
+`EFFECT_TTL_MS`, or a phone that wakes just after something happened, would play a chime, confetti or a handoff
+walk for an event it did not see happen, on top of a room that already shows the result. `effectsCursor(cursor,
+snapshot, ttl, first)` in `public/anim.js` takes the flag from `createStream` in `public/companion.js`, which
+also drops, unread, the frames a suspended page still had queued behind its old stream. The scene itself needs
+no such rule: it is rebuilt from each snapshot, so people are simply where the snapshot says.
 
 ## 6. Run state machine
 

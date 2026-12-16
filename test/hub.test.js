@@ -553,3 +553,199 @@ socketTest('the token never shows up in state, streams, logs, saved files or rec
   assert.ok(saved.includes(fresh))
   assert.equal((await fs.stat(path.join(dir, 'config.json'))).mode & 0o777, 0o600)
 })
+
+// ---- The home-screen app ----
+
+const fsSync = require('node:fs')
+const { OPEN_PATHS } = require('../lib/hub')
+const publicDir = path.join(__dirname, '../public')
+function publicFiles(dir = publicDir) {
+  return fsSync.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const file = path.join(dir, entry.name)
+    return entry.isDirectory() ? publicFiles(file) : ['/' + path.relative(publicDir, file).split(path.sep).join('/')]
+  })
+}
+const linked = html => [...html.matchAll(/\s(?:href|src|action)="([^"]*)"/g)].map(match => match[1])
+
+socketTest('an unpaired browser may fetch the app manifest and its icons, and nothing else', async t => {
+  const office = await start(t, { hub: { logins: [LOGIN] } })
+  if (!office) return
+  const { hubPort, save, settings, cookie } = office
+  const tailnet = { host: HOST, 'tailscale-user-login': LOGIN }
+  const get = (url, headers = {}, extra = {}) => send(hubPort, { url, headers: { ...tailnet, ...headers }, ...extra })
+
+  // The list is short, fixed, and exactly what the manifest and the two pages point at.
+  assert.deepEqual([...OPEN_PATHS], ['/manifest.webmanifest', '/icons/apple-touch-icon.png', '/icons/icon-192.png',
+    '/icons/icon-512.png', '/icons/icon-maskable-512.png'])
+  assert.ok(Object.isFrozen(OPEN_PATHS))
+  const manifest = JSON.parse(fsSync.readFileSync(path.join(publicDir, 'manifest.webmanifest'), 'utf8'))
+  const index = fsSync.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
+  const head = linked(index.slice(0, index.indexOf('<link rel="stylesheet"')))
+  assert.deepEqual(new Set(['/manifest.webmanifest', ...manifest.icons.map(icon => icon.src), ...head]), new Set(OPEN_PATHS))
+
+  // No cookie at all, as iOS fetches a touch icon; and as a browser fetches them for a page.
+  const types = { '.webmanifest': 'application/manifest+json', '.png': 'image/png' }
+  for (const url of OPEN_PATHS) {
+    const file = fsSync.readFileSync(path.join(publicDir, url))
+    for (const headers of [{}, { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'manifest' },
+      { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' },
+      { 'sec-fetch-site': 'none' }, { origin: 'https://' + HOST }, { cookie: COOKIE + '=stale' }, { cookie: cookie() }]) {
+      const res = await new Promise((resolve, reject) => {
+        http.get({ host: '127.0.0.1', port: hubPort, path: url, headers: { ...tailnet, ...headers }, agent: false }, back => {
+          const chunks = []
+          back.on('data', chunk => chunks.push(chunk))
+          back.on('end', () => resolve({ status: back.statusCode, type: back.headers['content-type'], body: Buffer.concat(chunks) }))
+        }).on('error', reject)
+      })
+      assert.equal(res.status, 200, url)
+      assert.equal(res.type, types[path.extname(url)], url)
+      assert.ok(res.body.equals(file), url + ' is the file from the repository, byte for byte')
+    }
+    assert.equal((await get(url + '?v=2')).status, 200, 'a query does not change which file it is')
+    // What they hold is not the owner's: no hub name, no secret, no login.
+    const text = file.toString('latin1')
+    for (const secret of [HOST, 'tail1234', settings.token, settings.cookieKey, LOGIN]) assert.ok(!text.includes(secret), url)
+  }
+  assert.deepEqual(Object.keys(manifest).sort(), ['background_color', 'description', 'display', 'icons', 'id', 'name',
+    'scope', 'short_name', 'start_url', 'theme_color'])
+  for (const value of [manifest.id, manifest.start_url, manifest.scope, ...manifest.icons.map(icon => icon.src)]) {
+    assert.match(value, /^\/[a-z0-9./-]*$/, 'a path on whatever host serves it')
+  }
+
+  // Everything else the office serves still needs the session: every other file under public/,
+  // every route, and every near miss of an open path.
+  const files = publicFiles()
+  assert.ok(files.length > 20 && OPEN_PATHS.every(url => files.includes(url)))
+  const closed = files.filter(url => !OPEN_PATHS.includes(url)).concat([
+    '/api/state', '/api/roster', '/api/history?actor=writer', '/events', '/favicon.ico', '/apple-touch-icon.png',
+    '/apple-touch-icon-precomposed.png', '/icons', '/icons/', '/icons/icon-192.png/', '/icons/icon-1024.png',
+    '/icons/../api/state', '/icons/%2e%2e/api/state', '/icons/..%2fapi/state', '/icons/%69con-192.png',
+    '/manifest.webmanifest/', '/manifest.webmanifest/../api/state', '/MANIFEST.WEBMANIFEST', '/Icons/icon-192.png',
+    '//icons/icon-192.png', '/./icons/icon-192.png', '/icons//icon-192.png', '/icons/icon-192.png%00',
+    '/icons/icon-192.png;x', '/manifest.json', '/x/manifest.webmanifest'
+  ])
+  for (const url of closed) {
+    const res = await get(url)
+    assert.equal(res.status, 401, url)
+    assert.equal(res.text, '', url)
+    assert.equal((await get(url, { accept: 'text/html' })).status, 303, url)
+    assert.equal((await get(url, { accept: 'text/html' })).headers.location, '/pair', url)
+  }
+  assert.equal((await get('/')).status, 303)
+  // Only a GET is open: nothing else reaches the file without a session.
+  for (const method of ['POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS']) {
+    assert.equal((await get('/manifest.webmanifest', {}, { method })).status, 401, method)
+    assert.equal((await get('/icons/icon-192.png', { cookie: cookie() }, { method })).status, 405, method)
+  }
+
+  // Every check that comes before the session still guards the open paths.
+  for (const url of OPEN_PATHS) {
+    const refused = [
+      { host: 'evil.example' }, { host: '127.0.0.1:' + hubPort }, { host: undefined },
+      { 'tailscale-funnel-request': '?1' }, { 'x-forwarded-proto': 'http' },
+      { 'tailscale-user-login': 'stranger@example.com' }, { 'tailscale-user-login': undefined },
+      { 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' },
+      { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' },
+      { origin: 'https://evil.example' }, { origin: 'null' }, { origin: 'http://' + HOST }
+    ]
+    for (const change of refused) {
+      const headers = Object.fromEntries(Object.entries({ ...tailnet, ...change }).filter(([, value]) => value !== undefined))
+      const res = await send(hubPort, { url, headers })
+      assert.equal(res.status, 403, url + ' ' + JSON.stringify(change))
+      assert.equal(res.text, '')
+    }
+  }
+  // A followed link is let through to pages only so that it can reach the pairing form: here it
+  // reaches an icon, which is the same file anybody on the tailnet may have.
+  assert.equal((await get('/icons/icon-192.png', { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document' })).status, 200)
+
+  // Hub mode off: not even these.
+  await save({ enabled: false })
+  for (const url of OPEN_PATHS) assert.equal((await get(url)).status, 403, url)
+})
+
+socketTest('the home-screen app starts unpaired in a cookie jar of its own, pairs, and lands in the office', async t => {
+  const office = await start(t)
+  if (!office) return
+  const { hubPort, pair, save, cookie } = office
+  const app = (url, headers = {}, extra = {}) => send(hubPort, { url, headers: { host: HOST, ...headers }, ...extra })
+  const launch = { accept: 'text/html,application/xhtml+xml', 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+  // Safari on the same phone is paired already. The app does not have its cookie.
+  const safari = cookie()
+  assert.equal((await app('/', { ...launch, cookie: safari })).status, 200)
+
+  // The icon opens the manifest's start page, which sends the unpaired app to the pairing form.
+  const manifest = JSON.parse(fsSync.readFileSync(path.join(publicDir, 'manifest.webmanifest'), 'utf8'))
+  assert.equal(manifest.start_url, '/')
+  assert.equal(manifest.scope, '/')
+  assert.equal(manifest.display, 'standalone')
+  const opened = await app(manifest.start_url, launch)
+  assert.equal(opened.status, 303)
+  assert.equal(opened.headers.location, '/pair')
+
+  // The form is the app's first screen: it carries the app's tags, keeps out of the notch, and
+  // loads nothing that an unpaired browser is refused.
+  const form = await app('/pair', launch)
+  assert.equal(form.status, 200)
+  assert.match(form.text, /<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">/)
+  assert.match(form.text, /<meta name="apple-mobile-web-app-capable" content="yes">/)
+  assert.match(form.text, /<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">/)
+  assert.match(form.text, /env\(safe-area-inset-top, 0px\)/)
+  assert.match(form.text, /env\(safe-area-inset-bottom, 0px\)/)
+  assert.match(form.text, /@media \(display-mode: standalone\)/)
+  assert.match(form.text, /needs a code of its own/)
+  assert.doesNotMatch(form.text, /<script|https?:|\son\w+=/i)
+  assert.equal(form.headers['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; " +
+    "manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+  const links = linked(form.text)
+  assert.deepEqual(links.sort(), ['/icons/apple-touch-icon.png', '/icons/icon-192.png', '/manifest.webmanifest', '/pair'])
+  for (const url of links.filter(url => url !== '/pair')) {
+    assert.ok(OPEN_PATHS.includes(url))
+    assert.equal((await app(url)).status, 200, url)
+  }
+  // An iPhone needs 16 px or more in a field, or it zooms the page when the field is tapped.
+  assert.match(form.text, /body \{[^}]*font: 18px/)
+  assert.match(form.text, /input, button \{ font: inherit;/)
+
+  // The form posts as it does from Safari (the page's own form, with `Origin: null` or its own origin).
+  const post = (code, headers) => app('/pair', { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+    { method: 'POST', body: 'code=' + code })
+  await pair('ABCDEFGH')
+  assert.equal((await post('ABCDEFGH', { origin: 'null', 'sec-fetch-site': 'cross-site' })).status, 403)
+  const paired = await post('ABCDEFGH', { origin: 'null', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' })
+  assert.equal(paired.status, 303)
+  assert.equal(paired.headers.location, manifest.start_url, 'pairing leads into the office')
+  const own = paired.headers['set-cookie'][0].split(';')[0]
+  assert.notEqual(own, safari)
+
+  // In: the office page (which names the same manifest and icon), its data and its stream.
+  const home = await app('/', { ...launch, cookie: own })
+  assert.equal(home.status, 200)
+  assert.match(home.text, /<link rel="manifest" href="\/manifest\.webmanifest">/)
+  assert.match(home.text, /<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon\.png">/)
+  assert.match(home.text, /<meta name="apple-mobile-web-app-capable" content="yes">/)
+  assert.match(home.text, /viewport-fit=cover/)
+  assert.equal((await app('/api/state', { cookie: own })).status, 200)
+  const live = await stream(hubPort, { host: HOST, cookie: own })
+  assert.equal(live.status, 200)
+  live.close()
+  // Opened at the pairing page again (added to the Home Screen from there, on a phone that keeps
+  // that address): a paired app goes straight in, an unpaired one still gets the form.
+  const again = await app('/pair', { ...launch, cookie: own })
+  assert.equal(again.status, 303)
+  assert.equal(again.headers.location, '/')
+  assert.equal((await app('/pair', { ...launch, cookie: COOKIE + '=nonsense' })).status, 200)
+  // A pairing code is still needed to pair: being paired does not make the form accept anything.
+  assert.equal((await post('ABCDEFGH', { origin: 'https://' + HOST, cookie: own })).status, 403)
+
+  // `hub unpair`: the open page's next request is refused with 401 (the page then goes to
+  // /pair by itself, see createStream), and the icon opens the pairing form again.
+  await save({ cookieKey: newSecret() })
+  assert.equal((await app('/api/state', { cookie: own })).status, 401)
+  assert.equal((await app('/events', { cookie: own })).status, 401)
+  const back = await app('/', { ...launch, cookie: own })
+  assert.equal(back.status, 303)
+  assert.equal(back.headers.location, '/pair')
+  assert.equal((await app('/pair', { ...launch, cookie: own })).status, 200)
+})

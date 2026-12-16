@@ -2,12 +2,20 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Crew Cottage</title>
-  <link rel="icon" href="data:,">
+  <meta name="theme-color" content="#172b2b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Crew Cottage">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/assets.js"></script>
   <script defer src="/audio.js"></script>
+  <script defer src="/companion.js"></script>
   <script defer src="/anim.js"></script>
   <script defer src="/demo.js"></script>
   <script type="module" src="/game.js"></script>
@@ -15,13 +23,19 @@
 <body>
   <header>
     <h1>Crew Cottage</h1>
-    <div id="header-controls"><button type="button" id="sound" aria-pressed="false">Sound off</button></div>
+    <div id="header-controls">
+      <button type="button" id="sound" aria-pressed="false">Sound off</button>
+      <button type="button" id="awake" aria-pressed="false" hidden>Keep screen on</button>
+    </div>
     <span role="status" id="connection">Connecting</span>
   </header>
+  <ul id="needs" aria-live="polite" aria-label="Waiting on you"></ul>
   <main>
     <canvas width="800" height="544" role="img" aria-label="Kasey stands in the middle of an octagon meeting table with his crew around it, one at each side. Whoever has work walks to a desk by the wall. Khione the cat and Oreo the dog wander the room: click or tap one to pet it. The panel beside the room lists what each of them is doing."></canvas>
     <aside id="panel">
       <h2 id="crew-heading">The crew</h2>
+      <ul id="glance" aria-label="What is happening now"></ul>
+      <button type="button" id="everyone" aria-expanded="false" aria-controls="roster">Everyone is at the table</button>
       <ul id="roster" aria-labelledby="crew-heading"></ul>
       <button type="button" id="board-button" aria-pressed="false">Today's board</button>
       <div id="pets" role="group" aria-label="The office pets">
@@ -29,7 +43,7 @@
         <button type="button" id="pet-dog" title="Pet Oreo"><canvas width="48" height="40" aria-hidden="true"></canvas><span class="who"><span>Oreo</span><small>on the rug by the table</small></span></button>
       </div>
       <section id="detail" aria-labelledby="name">
-        <h2 id="name">Kasey</h2>
+        <h2 id="name" tabindex="-1">Kasey</h2>
         <p id="prop"></p>
         <div id="runs"></div>
         <div id="history"></div>

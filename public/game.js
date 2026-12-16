@@ -70,12 +70,14 @@ if (params.get('procedural') !== '1') {
 
 // Beside the panel on a wide page, where it also has to fit under the header without scrolling;
 // else the full width less the page padding and the frame. The width is the page's own, not
-// `innerWidth`: on a phone that one grows with whatever is too wide for the screen.
+// `innerWidth`: on a phone that one grows with whatever is too wide for the screen. There the
+// padding also keeps clear of a notch, so the room takes what its column has left (12 is the frame).
 const besidePanel = matchMedia('(min-width: 960px)')
 function resize() {
   const wide = besidePanel.matches
   const page = document.documentElement.clientWidth
-  const { width, height } = roomSize(page - (wide ? 372 : 36), wide ? innerHeight - 120 : undefined)
+  const column = (canvas.parentElement?.clientWidth ?? page - 24) - 12
+  const { width, height } = roomSize(wide ? page - 372 : column, wide ? innerHeight - 120 : undefined)
   canvas.style.width = width + 'px'
   canvas.style.height = height + 'px'
 }
@@ -1605,9 +1607,17 @@ function tick() {
   render()
 }
 
-function receive(value) {
+// The hub's clock, for "how long has this been waiting": this device's own, moved by however
+// far the two were apart when the newest snapshot came in.
+let ahead = 0
+const hubNow = () => Date.now() + ahead
+
+// `first`: the first snapshot of a connection, after the page loaded, slept or lost the stream.
+// It is caught up with and nothing in it is played (see `effectsCursor`).
+function receive(value, first) {
   snapshot = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
-  const step = effectsCursor(cursor, snapshot)
+  if (Number.isFinite(snapshot.now)) ahead = snapshot.now - Date.now()
+  const step = effectsCursor(cursor, snapshot, undefined, first)
   if (cursor && cursor.epoch !== step.cursor.epoch) {
     scene = null
     queued = []
@@ -1620,7 +1630,7 @@ function receive(value) {
 
 const connection = document.querySelector('#connection')
 function online(text, on) {
-  connection.textContent = text
+  if (connection.textContent !== text) connection.textContent = text
   connection.classList.toggle('online', on)
 }
 
@@ -1715,11 +1725,25 @@ if (!roster.some(member => member.id === 'kasey')) roster = fallbackRoster
 // The roster owns the desks; visitors share the hot desk and one history.
 const people = roster.concat({ id: 'visitor', label: 'Visitors', model: null, prop: 'Hot desk' })
 
+// Brings the selected entry's details into view, under the strip when it is stuck to the top.
+const strip = document.querySelector('#needs'), detail = document.querySelector('#detail')
+function reveal() {
+  const stuck = getComputedStyle(strip).position === 'sticky' ? strip.offsetHeight : 0
+  document.documentElement.style.setProperty('--needs-height', stuck + 'px')
+  detail.scrollIntoView({ block: 'start', behavior: motion.matches ? 'auto' : 'smooth' })
+  document.querySelector('#name').focus({ preventScroll: true })
+}
+
 panel = createPanel({
   people,
   loadHistory,
   drawIcon,
-  onSelect: () => { if (scene) render() }
+  onSelect: () => { if (scene) render() },
+  clock: hubNow,
+  // Whoever handed a run on and is waiting for it: the scene remembers, the snapshot does not say.
+  waiting: () => scene ? Object.values(scene.parents) : [],
+  narrow: () => !besidePanel.matches,
+  reveal
 })
 
 drawPetIcons()
@@ -1728,18 +1752,45 @@ if (demoMode) {
   online('Demo', true)
   playDemo()
 } else {
-  const events = new EventSource('/events')
-  events.onopen = () => online('Connected', true)
-  events.onerror = () => online('Disconnected', false)
-  events.addEventListener('state', event => {
-    try {
-      receive(JSON.parse(event.data))
-    } catch (error) {
-      console.warn('Snapshot:', error)
-    }
+  // The stream, and coming back to it. A phone suspends the page and may leave the stream
+  // looking open with nothing arriving; `createStream` (companion.js) opens a new one when the
+  // page is seen again, and says so honestly while it does.
+  const words = { connected: 'Connected', reconnecting: 'Reconnecting' }
+  const stream = globalThis.CrewCompanion.createStream({
+    open: () => new EventSource('/events'),
+    probe: () => fetch('/api/state', { cache: 'no-store' }).then(response => response.status),
+    timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) },
+    onState: state => online(words[state], state === 'connected'),
+    onSnapshot(value, first) {
+      try {
+        receive(value, first)
+      } catch (error) {
+        console.warn('Snapshot:', error)
+      }
+    },
+    // The pairing ran out or was withdrawn (`hub unpair`): the pairing page, not a dead office.
+    onUnpaired: () => location.replace('/pair')
   })
+  stream.start()
+  let hiddenAt = document.hidden ? Date.now() : null
+  function seen(persisted) {
+    const hiddenMs = hiddenAt === null ? 0 : Date.now() - hiddenAt
+    hiddenAt = null
+    last = performance.now()          // the room does not run to catch up with the time away
+    stream.wake({ hiddenMs, persisted })
+    tick()
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now()
+    else seen(false)
+  })
+  addEventListener('pagehide', () => { hiddenAt ??= Date.now() })
+  addEventListener('pageshow', event => { if (!document.hidden) seen(event.persisted) })
+  addEventListener('online', () => { if (!document.hidden) stream.wake() })
 }
 // With reduced motion nothing moves, so the scene is drawn only when something changes.
 motion.addEventListener('change', tick)
 setInterval(() => { if (!motion.matches) tick() }, 50)
 setInterval(tick, 60000)
+// The waits in the strip and the list count up by themselves.
+setInterval(() => panel.tick(), 1000)

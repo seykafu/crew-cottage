@@ -169,11 +169,62 @@ What the installer writes to `~/.claude/settings.json`, once for each of the nin
 3. **On the phone**, open `https://mini.tail1234.ts.net` (your hub name). It shows a pairing page.
    Type the code. Capitals and the dash do not matter.
 
-4. The office opens. This browser stays paired for 90 days. Add the page to the home screen if you
-   like.
+4. The office opens. This browser stays paired for 90 days.
 
 Each browser pairs once: a second phone, or Safari and Chrome on the same phone, each need their own
 code. A browser on the hub itself needs none at `http://127.0.0.1:4517`.
+
+### Add it to the Home Screen
+
+The office can sit on the Home Screen with its own icon (Khione on the meeting table) and open full
+screen, without the browser's bars.
+
+- **iPhone or iPad:** open the office in Safari, tap Share, then "Add to Home Screen".
+- **Android:** in Chrome, open the menu and choose "Install app" or "Add to Home screen".
+- **A computer:** in Chrome or Edge, use the install button in the address bar.
+
+**On an iPhone or iPad the Home Screen app pairs separately.** iOS gives a Home Screen web app its own
+storage, apart from Safari's, so the cookie Safari got when you paired it may not be there. The first
+time you open the app, expect the pairing page again: it says "This app is not paired with the office
+yet". Run `npm run hub -- pair` on the hub once more and type the new code. The app then opens the
+office and stays paired for 90 days, on its own clock. If the app opens straight into the office, iOS
+carried the pairing over and there is nothing to do. Either way Safari stays paired too, and
+`npm run hub -- unpair` signs both out.
+
+An app installed from Chrome on Android or on a computer shares Chrome's cookies, so it needs no
+second code.
+
+Nothing is installed in the usual sense: there is no service worker, nothing works offline, and
+removing the icon removes everything.
+
+### What the page does on a phone
+
+- **A "needs you" strip** at the top whenever something waits on you (the red "!" in the room): who is
+  waiting (the crew member, the visitor or "Session"), the project and device, the text of the
+  notification, cut to 140 characters, and how long it has been waiting. Tap a row to open that desk
+  further down. The longest wait is first; past three rows it says "+2 more", which opens the rest. A
+  single row stays at the top of the screen while you scroll. The count is also in the page title,
+  "(1) Crew Cottage", so a background tab or the app switcher shows it. The strip goes when the alert
+  does. It is not a notification: nothing is pushed to the phone, and nothing shows while the page is
+  closed.
+- **A list under the room**, because the people in it are small on a phone: one row for each session
+  and agent that is busy, with its project and device, what it is doing (the tool, "thinking",
+  "waiting", "handed over", "needs you" or "lost track") and for how long. Everybody else is one line,
+  "5 at the table", which opens the full crew list. Tap a row to open that desk.
+- **Waking up.** A phone suspends a page it is not showing. When you come back to it, the page opens a
+  fresh connection at once and says "Reconnecting" until the office answers. Sounds, confetti and
+  handoff walks for things that happened in the meantime are not played back; the room simply shows
+  how things stand now. If the pairing has expired or was removed with `unpair`, the page goes to the
+  pairing page instead of showing a stale office.
+- **"Keep screen on"** in the header, off by default, asks the browser not to dim or lock the screen
+  while the office is showing. The button is there only in browsers that can do it (Safari from iOS
+  16.4, Chrome). The choice is remembered on that device. The lock is released when you leave the page
+  and taken again when you come back; on low battery the phone may refuse, and the button then says
+  "Keep screen on (not now)". Inside a Home Screen app, older iOS versions were reported not to honour
+  the lock (fixed, as far as WebKit's release notes say, in iOS 18.4); it works in Safari either way.
+
+The same strip, title count and "Keep screen on" button appear on a computer; the list under the room
+is for narrow screens only.
 
 ## Checking it works
 
@@ -283,9 +334,10 @@ There are three checks, and a request has to pass all that apply.
    that Tailscale does not mark as coming from one of the named logins.
 2. **The hub token**, for hook events. Wrong or missing token: `401`, and the event is dropped.
    The token is 256 random bits and is compared in constant time.
-3. **Pairing**, for browsers. An unpaired browser gets the pairing page and nothing else, not even
-   the page's scripts. The cookie it receives after pairing is `HttpOnly` (page scripts cannot read
-   it), `Secure`, tied to the hub's exact name, and signed, so it cannot be made up or extended.
+3. **Pairing**, for browsers. An unpaired browser gets the pairing page, the app's name card and its
+   four icons (see below), and nothing else, not even the page's scripts. The cookie it receives
+   after pairing is `HttpOnly` (page scripts cannot read it), `Secure`, tied to the hub's exact name,
+   and signed, so it cannot be made up or extended.
 
 Also:
 
@@ -300,6 +352,46 @@ Also:
 
 Who you are trusting: every device that holds the token can post events under any device name, and
 every paired browser can read all desks. Hub mode is built for one person's own devices.
+
+### What an unpaired browser can fetch
+
+Exactly five files, with `GET` only, besides the pairing page itself:
+
+| Path | What it is |
+| --- | --- |
+| `/manifest.webmanifest` | the app's name ("Crew Cottage"), two colours, `start_url` `/` and the list of icons |
+| `/icons/apple-touch-icon.png` | the 180 px icon iOS puts on the Home Screen |
+| `/icons/icon-192.png`, `/icons/icon-512.png`, `/icons/icon-maskable-512.png` | the icons Android and desktop browsers use |
+
+Why these are open: a phone fetches the manifest and the Home Screen icon by itself, outside the page,
+and does not reliably send the page's cookie with those requests (a manifest is fetched without
+credentials unless the page asks otherwise, and iOS fetches the touch icon when you tap "Add to Home
+Screen"). A Home Screen app on iOS also starts with no cookie of its own, on the pairing page, and
+that page should already show the right name and icon. If these files needed a session, you would get
+a blank icon and an app that opens in a browser tab.
+
+Why that is safe:
+
+- They are fixed files from this public repository: a name, two colour codes, relative paths and a
+  drawing of a cat. They are the same for every office and say nothing about yours: no host name, no
+  device, no project, no session, no token.
+- Only the session cookie is skipped. Every other check above still applies to them: hub mode on, no
+  Funnel marker, the hub's own `Host`, HTTPS, the `--login` list if set, and the cross-site and
+  `Origin` rules. A device that is not on your tailnet cannot fetch them either.
+- The list is five exact paths, compared as whole strings. Nothing under `/icons/` or beside the
+  manifest is open by pattern, so a new file in `public/` is private until it is added to the list by
+  hand, and a test fails if the list and the manifest ever disagree.
+- Everything else still needs the session: the page, its scripts and stylesheet, the room's art and
+  audio, `/api/*` and the event stream.
+
+What an unpaired device on your tailnet can learn from them is that the hub runs Crew Cottage, which
+the pairing page already told it.
+
+Two related details. A browser that is already paired and opens `/pair` is sent on to the office, so a
+bookmark of the pairing page, or an app whose start page became `/pair`, still lands in the right
+place. And the pairing page may now load its own icon and manifest from the hub (`img-src 'self'`
+and `manifest-src 'self'` in its content security policy); it still runs no script and loads nothing
+from anywhere else.
 
 ## Known limits
 
@@ -330,8 +422,13 @@ every paired browser can read all desks. Hub mode is built for one person's own 
 - **Session start is not seen**, as on a single machine: a session appears at its first event.
 - **Shared limits.** The office still holds at most 20 sessions and 200 runs, now across all devices.
   The clock, the day and the chalkboard stay on Toronto time.
-- **The page is the desktop page.** It loads and updates on a phone, but it was not redesigned for a
-  small screen.
+- **The phone page shows; it does not answer.** The "needs you" strip tells you who is waiting and
+  what was asked. You still answer in Claude Code, on the computer the session runs on.
+- **Nothing is pushed to the phone.** The strip and the count in the title are part of the page. With
+  the page or the app closed, or the phone locked, you see nothing until you open it again.
+- **A Home Screen app on iOS is paired apart from Safari** and may need a code of its own (step 3).
+- **Lost visitors are not listed.** The list under the room shows a lost run of a crew member; a
+  visitor that goes quiet leaves the hot desk and is gone from the list too.
 - **One hub per computer.** A computer sends its events to one office: its own or the hub.
 
 ## Troubleshooting
@@ -343,6 +440,9 @@ every paired browser can read all desks. Hub mode is built for one person's own 
 | Phone: "502" or "bad gateway" | The office is not running on the hub, or was not restarted after `enable` |
 | Phone: an empty "403" page | The address is not the name given to `enable --host`, the `--login` list does not include you, or you opened the hub's own name from the hub itself with `--login` set (use `http://127.0.0.1:4517` there) |
 | The pairing code is refused | It is older than 10 minutes, was already used, or 5 wrong guesses were made. Run `npm run hub -- pair` again |
+| The Home Screen app asks for a code though Safari is paired | Expected on iOS: the app keeps its own pairing. Run `npm run hub -- pair` and type the code in the app |
+| Phone: the header stays on "Reconnecting" | The hub is asleep or the office is stopped, or Tailscale is off on the phone. The page keeps trying, every 10 seconds at most, and comes back by itself |
+| Phone: no "Keep screen on" button | That browser has no screen wake lock (iOS before 16.4) |
 | Another computer's sessions never appear | Claude Code was started without `CREW_COTTAGE_HUB_TOKEN`, the token was rotated, or the session started before the hooks were installed. `npm run hooks -- --hub ... --dry-run` warns when the variable is missing in that shell |
 | Tool calls on the laptop feel slow | The hub is unreachable. See [Known limits](#known-limits) |
 
@@ -403,16 +503,43 @@ local process.
 6. `POST /hook`: no `Origin` (`403`), `X-Crew-Cottage-Token` equals `hub.token` (`401`), then the same
    handler as the local port, with the device name from `X-Crew-Cottage-Device` (anything that is not
    a plain name becomes `remote`);
-7. anything else: `Origin`, if present, is `https://<host>` (`403`); `/pair` serves or handles the
-   pairing form; every other path needs a valid session cookie (`303` to `/pair` for a page, `401`
-   otherwise) and then goes to the same routes as the local port.
+7. anything else: a cross-site `Sec-Fetch-Site` is refused unless it is a followed link, and `Origin`,
+   if present, is `https://<host>` (`403`; the pairing form's own `Origin: null` post is the one
+   exception);
+8. `GET` of one of the five `OPEN_PATHS` (the manifest and the four icons) is served from `public/`
+   with no session;
+9. `/pair` serves or handles the pairing form, or sends a browser that already has a valid session to
+   `/`;
+10. every other path needs a valid session cookie (`303` to `/pair` for a page, `401` otherwise) and
+    then goes to the same routes as the local port.
+
+Step 8 sits after every check that does not involve the cookie, so an open path is refused in all the
+cases any other path is, except "not paired". The list is a frozen array of exact strings in
+`lib/hub.js`; `test/hub.test.js` walks every file under `public/` and every route to show that only
+those five answer without a session.
 
 `X-Forwarded-For` and `X-Forwarded-Host` are never read: nothing is decided by client address.
 
 **Sessions are stateless.** The cookie `__Host-crew-cottage` is `v1.<expiry ms>.<nonce>.<HMAC-SHA256>`
 under `hub.cookieKey`. The server never writes `config.json`; `hub unpair` replaces the key. An open
 event stream re-checks its cookie at each 20 second heartbeat and is closed when it is no longer
-valid.
+valid. The page notices the closed stream, asks `/api/state` once, and on `401` replaces itself with
+`/pair` (`createStream` in `public/companion.js`).
+
+**The page after a sleep.** `public/companion.js` owns the event stream. It closes an `EventSource`
+that reports an error and opens a new one itself, after 1, 2, 5 and then 10 seconds, so that it can
+tell "unpaired" from "away" and can retry at once when the page is shown again (`visibilitychange`,
+`pageshow`, `online`). A page that was hidden for 5 seconds or more, or came back from the
+back-forward cache, drops its stream unread and opens a new one, because a suspended page can hold a
+stream that looks open and is not. The first snapshot of every connection plays no effects (DESIGN.md,
+5.1): a reconnecting page catches up with the room and never replays it.
+
+**The pairing page** is one self-contained HTML response with inline styles and no script. Its
+`<head>` carries the same app tags as the office page, so a Home Screen app that starts unpaired
+shows the app's name, icon and colours, and `@media (display-mode: standalone)` gives it the office's
+dark colours and the words "This app is not paired". The form posts to `/pair` and the answer is a
+`303` to `/`, which stays inside the app because it is the same origin and within the manifest's
+scope.
 
 **Pairing** is a file handoff, so there is no new local endpoint. `hub pair` writes `pair.json` with a
 SHA-256 of the code and an expiry. `POST /pair` reads it, compares in constant time, and deletes it on
@@ -443,8 +570,10 @@ a new run-matching rule and a store change, for a report you can read on the com
 job.
 
 **Tests.** `test/hub.test.js` (real loopback sockets, with a small reverse proxy standing in for
-`tailscale serve`), `test/hub-cli.test.js`, `test/devices.test.js`, and the hub cases in
-`test/hooks.test.js`.
+`tailscale serve`; it includes the open paths and the Home Screen app's pairing from an empty cookie
+jar), `test/hub-cli.test.js`, `test/devices.test.js`, the hub cases in `test/hooks.test.js`,
+`test/app-icons.test.js` (manifest, icons, tags) and `test/client-companion.test.js` (strip, list,
+reconnecting, wake lock).
 
 ## Tried on a real tailnet
 
@@ -479,6 +608,20 @@ These still rest on Tailscale's and Claude Code's documentation, and on tests wi
   reference on 2026-12-15; what an unset variable resolves to is not documented);
 - that a hook to an unresolvable name fails at once, and what a 2 second wait per event feels like when
   the hub is asleep;
-- that the live stream stays open through the real proxy for hours, and reconnects after the phone
-  sleeps;
-- how the office page looks and handles on a phone.
+- that the live stream stays open through the real proxy for hours, and that the real proxy closes
+  the phone's side of the stream when the office closes its own (the page relies on that to notice an
+  `unpair` within 20 seconds; if the proxy held it open, the page would notice the next time it is
+  shown);
+- everything in "Add it to the Home Screen" and "What the page does on a phone" on a real phone. They
+  were built and checked in a desktop browser at phone sizes, with a small local proxy in place of
+  `tailscale serve`:
+  - that "Add to Home Screen" on iOS picks up the icon and the name and opens full screen, and
+    whether the app starts paired or asks for its own code (the pairing page is ready for both);
+  - that pairing inside the Home Screen app stays in the app and lands in the office;
+  - how the page sits round the notch, the status bar and the home indicator (it pads itself by the
+    safe-area insets, which a desktop browser reports as zero);
+  - that the page reconnects after a real sleep, on Wi-Fi and on mobile data, and that iOS delivers
+    `visibilitychange` or `pageshow` when the app is brought back;
+  - "Keep screen on": that the screen wake lock is granted, survives leaving and returning, and how
+    it behaves in Low Power Mode;
+  - installing from Chrome on Android or on a computer.
