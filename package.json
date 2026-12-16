@@ -12,6 +12,7 @@
     "hub": "node bin/hub.js",
     "record-fixtures": "node bin/record-fixtures.js",
     "check-assets": "node bin/check-assets.js",
+    "icons": "node bin/make-icons.js",
     "test": "node --test"
   }
 }

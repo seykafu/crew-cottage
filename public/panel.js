@@ -1,5 +1,9 @@
-// The side panel. Every string from a snapshot or a history entry is set with textContent;
-// class names, attributes and URLs are never built from them.
+// The side panel, and the strip above the room that says who is waiting on the owner.
+// Every string from a snapshot or a history entry is set with textContent; class names,
+// attributes and URLs are never built from them.
+
+// What to say is worked out in companion.js, a classic script loaded before this module.
+const { needsYou, glance, waitText, NEEDS_LIMIT } = globalThis.CrewCompanion
 
 const statuses = { idle: 'idle', handed: 'handed over', working: 'working', lost: 'lost track', alert: 'needs you' }
 const states = { handed: 'handed over', working: 'working', lost: 'lost track', done: 'done', failed: 'failed' }
@@ -27,8 +31,14 @@ function toolLine(tool) {
   return [text(t.short) || text(t.name), text(t.detail)].filter(Boolean).join(' ')
 }
 
-export function createPanel({ people, loadHistory, drawIcon, onSelect }) {
+// clock(): the hub's time now, in ms.  waiting(): keys of crew members waiting on a run they
+// handed on.  narrow(): is the panel under the room (a phone) rather than beside it?
+// reveal(): bring the selected entry's details into view.
+export function createPanel({ people, loadHistory, drawIcon, onSelect, clock, waiting, narrow, reveal }) {
   const roster = document.querySelector('#roster')
+  const needsBox = document.querySelector('#needs')
+  const glanceBox = document.querySelector('#glance')
+  const everyone = document.querySelector('#everyone')
   const boardButton = document.querySelector('#board-button')
   const name = document.querySelector('#name')
   const about = document.querySelector('#prop')
@@ -41,7 +51,10 @@ export function createPanel({ people, loadHistory, drawIcon, onSelect }) {
   let selected = 'kasey'
   let view = 'actor'            // 'actor' | 'board'
   let request = 0               // newest history request; older answers are dropped
-  let drawn = { runs: '', log: '' }
+  let drawn = { runs: '', log: '', needs: null, glance: null }
+  let allNeeds = false          // "+N more" was pressed: the strip shows every alert
+  let waits = { needs: [], glance: [] }   // [{ node, at }]: the times on the page, kept current by `tick`
+  const now = () => clock ? clock() : Date.now()
 
   for (const person of people) {
     const item = el('li')
@@ -57,7 +70,10 @@ export function createPanel({ people, loadHistory, drawIcon, onSelect }) {
     who.append(el('span', person.label), status)
     const today = el('span', '', 'today')
     button.append(icon, who, today)
-    button.addEventListener('click', () => select(person.id))
+    button.addEventListener('click', () => {
+      select(person.id)
+      if (narrow?.()) reveal?.()
+    })
     item.append(button)
     roster.append(item)
     buttons.set(person.id, { button, status, today })
@@ -74,7 +90,17 @@ export function createPanel({ people, loadHistory, drawIcon, onSelect }) {
     for (const button of all) button.tabIndex = button === next ? 0 : -1
     next.focus()
   })
-  boardButton.addEventListener('click', () => showBoard())
+  boardButton.addEventListener('click', () => {
+    showBoard()
+    if (narrow?.()) reveal?.()
+  })
+  // On a phone the whole crew is folded away under the list of who is busy.
+  everyone.addEventListener('click', () => {
+    const open = everyone.getAttribute('aria-expanded') !== 'true'
+    everyone.setAttribute('aria-expanded', String(open))
+    if (open) roster.setAttribute('data-open', '')
+    else roster.removeAttribute('data-open')
+  })
 
   const actorOf = key => list(snapshot.actors).find(a => record(a).key === key)
   const rowOf = key => list(record(snapshot.board).rows).find(row => record(row).actor === key)
@@ -242,6 +268,99 @@ export function createPanel({ people, loadHistory, drawIcon, onSelect }) {
     if (!lines.length) logBox.append(el('li', 'Quiet so far.', 'empty'))
   }
 
+  // ---- Who is waiting, and what everyone is doing ----
+
+  // Opens the panel entry a row belongs to. A key the roster does not have is ignored.
+  function openEntry(key) {
+    if (!buttons.has(key)) return
+    select(key)
+    reveal?.()
+  }
+
+  // One row of the strip or of the list under the room: who and where, a line of words, and
+  // how long it has been so. `marks` are the fixed names a row may be styled by.
+  const marks = { alert: 'alert', working: 'working', handed: 'handed', lost: 'lost' }
+  function row(entry, words, state, timed) {
+    const item = el('li'), button = el('button')
+    button.type = 'button'
+    item.setAttribute('data-state', pick(marks, state))
+    const who = el('span', null, 'who')
+    who.append(el('span', joined([entry.who, entry.project])), el('small', words))
+    const wait = el('span', '', 'wait')
+    button.append(who, wait)
+    if (entry.at !== null) timed.push({ node: wait, at: entry.at })
+    button.addEventListener('click', () => openEntry(entry.key))
+    item.append(button)
+    return { item, button, wait }
+  }
+  const fingerprint = entries => entries.map(e => [e.id, e.key, e.who, e.project, e.text ?? e.doing, e.state ?? '', e.at].join('\u0001')).join('\u0002')
+  function linkRow(words, press) {
+    const item = el('li'), button = el('button', words)
+    button.type = 'button'
+    button.addEventListener('click', press)
+    item.setAttribute('data-state', 'more')
+    item.append(button)
+    return item
+  }
+
+  // The strip: at most NEEDS_LIMIT alerts, the longest wait first, then "+N more". It is a
+  // polite live region, so the ticking time is kept out of what a screen reader hears and the
+  // hour the wait began is said instead.
+  function showNeeds() {
+    const model = needsYou(snapshot, now(), allNeeds ? Infinity : NEEDS_LIMIT)
+    if (model.total <= NEEDS_LIMIT) allNeeds = false
+    document.title = model.title
+    const key = fingerprint(model.items) + '|' + model.more + '|' + allNeeds
+    if (key === drawn.needs) return
+    drawn.needs = key
+    const timed = []
+    const items = model.items.map(entry => {
+      const { item, button, wait } = row(entry, entry.text, 'alert', timed)
+      wait.setAttribute('aria-hidden', 'true')
+      if (entry.at !== null) button.append(el('span', 'waiting since ' + time(entry.at), 'sr'))
+      return item
+    })
+    if (model.more) {
+      items.push(linkRow('+' + model.more + ' more', () => {
+        allNeeds = true
+        showNeeds()
+        tick()
+      }))
+    } else if (allNeeds) {
+      items.push(linkRow('Show fewer', () => {
+        allNeeds = false
+        showNeeds()
+        tick()
+      }))
+    }
+    waits.needs = timed
+    needsBox.replaceChildren(...items)
+  }
+
+  // The list under the room on a phone: a row for whatever is going on, then one line for
+  // everybody else, which opens the whole crew.
+  function showGlance() {
+    const model = glance(snapshot, now(), { waiting: waiting?.() })
+    everyone.textContent = model.idle.text || 'The crew'
+    const key = fingerprint(model.rows)
+    if (key === drawn.glance) return
+    drawn.glance = key
+    const timed = []
+    const items = model.rows.map(entry => row(entry, entry.doing, entry.state, timed).item)
+    if (!items.length) items.push(el('li', 'Nothing in progress.', 'empty'))
+    waits.glance = timed
+    glanceBox.replaceChildren(...items)
+  }
+
+  // Brings every "for how long" up to the hub's time now. Cheap: it only rewrites those words.
+  function tick() {
+    const at = now()
+    for (const { node, at: since } of waits.needs.concat(waits.glance)) {
+      const words = waitText(at - since)
+      if (node.textContent !== words) node.textContent = words
+    }
+  }
+
   function show() {
     for (const [id, { status, today }] of buttons) {
       const [words, done] = summary(id)
@@ -258,6 +377,9 @@ export function createPanel({ people, loadHistory, drawIcon, onSelect }) {
       name.textContent = live && live !== person.label ? person.label + ' · ' + live : person.label
       about.textContent = joined([person.model ?? (selected === 'kasey' ? 'Lead' : 'Temps'), person.prop])
     }
+    showNeeds()
+    showGlance()
+    tick()
     showRuns()
     showLog()
     count.textContent = String(whole(snapshot.eventCount))
@@ -295,7 +417,7 @@ export function createPanel({ people, loadHistory, drawIcon, onSelect }) {
 
   select('kasey')
   return {
-    update, select, showBoard,
+    update, select, showBoard, tick,
     get selected() { return view === 'actor' ? selected : null }
   }
 }

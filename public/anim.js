@@ -137,7 +137,10 @@
 
   // cursor: null before the first snapshot, else { epoch, lastEffectId }.
   // Returns the next cursor and the effects to play, in id order.
-  function effectsCursor(cursor, snapshot, ttl) {
+  // `first` marks the first snapshot of a connection: the page has just loaded, or it slept, or
+  // the stream dropped and came back. Whatever that snapshot holds happened while nobody was
+  // watching, however recently, so the cursor moves past it and nothing is played.
+  function effectsCursor(cursor, snapshot, ttl, first) {
     const limit = typeof ttl === 'number' ? ttl : EFFECT_TTL_MS
     const snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
     const effects = arr(snap.effects).filter(e => e && typeof e === 'object' && Number.isFinite(e.id))
@@ -145,7 +148,7 @@
     const epoch = snap.epoch === undefined ? null : snap.epoch
     if (!cursor || cursor.epoch !== epoch) return { cursor: { epoch, lastEffectId: newest }, play: [] }
     const now = Number.isFinite(snap.now) ? snap.now : NaN
-    const play = effects
+    const play = first ? [] : effects
       .filter(e => e.id > cursor.lastEffectId && Number.isFinite(e.at) && now - e.at <= limit)
       .sort((a, b) => a.id - b.id)
     return { cursor: { epoch, lastEffectId: Math.max(cursor.lastEffectId, newest) }, play }

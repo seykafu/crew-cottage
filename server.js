@@ -10,7 +10,8 @@ const root = path.join(__dirname, 'public')
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png',
-  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg'
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+  '.webmanifest': 'application/manifest+json'
 }
 
 function json(res, value) {
@@ -165,8 +166,10 @@ function createServer(options = {}) {
 
   // Hub mode: a second loopback listener for `tailscale serve` to proxy to. Because it has its own
   // port, "came from another device" is a fact about the socket, not a guess from request headers.
+  // `file` serves one of the few static files the gate lets an unpaired browser have (the list is in
+  // lib/hub.js): it can reach nothing but a file under public/.
   const hubServer = http.createServer((req, res) => {
-    hub.handle(req, res, { hook, route }).catch(() => res.destroy())
+    hub.handle(req, res, { hook, route, file: (url, res) => serveFile(url, res) }).catch(() => res.destroy())
   })
   // The proxy reuses its connections to this port. Node's default closes an idle one after 5 s, and a
   // hook post that lands on a connection being closed is lost (the proxy cannot replay a POST). Outlast

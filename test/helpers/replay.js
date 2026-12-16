@@ -26,11 +26,11 @@ function checkView(view, state) {
   const known = roster.slice(1).map(m => m.id).concat('visitor')
   for (const r of Object.values(state.runs)) assert.ok(known.includes(r.actor))
   function details(x) {
-    if (x.tool) keys(x.tool, 'name short detail')
+    if (x.tool) keys(x.tool, 'name short detail at')
     if (x.alert) keys(x.alert, 'kind message at')
   }
   for (const x of view.kasey.sessions) {
-    keys(x, 'sid project title status tool openRuns alert')
+    keys(x, 'sid project title status tool openRuns alert lastAt')
     assert.ok(x.openRuns >= 0)
     details(x)
   }
@@ -47,7 +47,7 @@ function checkView(view, state) {
     }
   }
   for (const v of view.visitors) {
-    keys(v, 'runId slot label project title state tool alert')
+    keys(v, 'runId slot label project title state lastEventAt tool alert')
     details(v)
   }
   for (const row of view.board.rows) {

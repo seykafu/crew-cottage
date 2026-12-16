@@ -39,6 +39,11 @@ All notable changes to Crew Cottage are listed here. The format follows [Keep a 
 - `CREW_COTTAGE_PORT` and `CREW_COTTAGE_HOME` environment variables.
 - Design document for the event model and state machine (`docs/DESIGN.md`).
 - Full README.
+- Phone companion. A "needs you" strip above the room lists whoever is waiting on you (agent, visitor or session), with the project and device, the notification text and a live count of how long, three rows at most and "+N more"; tapping a row opens that desk. The same count is in the page title, `(1) Crew Cottage`.
+- On narrow screens the panel leads with a list of what is going on now: one row per busy session, agent or visitor with what it is doing and for how long, and everybody idle in one line ("5 at the table") that opens the crew list. Touch targets are at least 44 CSS pixels and nothing scrolls sideways from 320 pixels up. The desktop layout is unchanged.
+- Home Screen app: a web app manifest, an apple-touch-icon and 192/512/maskable icons, full-screen display and safe-area padding. The icons are Khione on the meeting table, drawn by `npm run icons` (`bin/make-icons.js`) from the room's own art. No service worker.
+- Waking up: when the page is shown again it reconnects the event stream at once, says "Reconnecting" meanwhile, and goes to the pairing page if its pairing is gone (`public/companion.js`).
+- "Keep screen on": an optional header button, off by default and remembered in the browser, that holds a screen wake lock where the browser has one.
 
 ### Changed
 
@@ -46,6 +51,9 @@ All notable changes to Crew Cottage are listed here. The format follows [Keep a 
 - The snapshot sent to the page now carries crew, sessions, visitors, board, log and effects, not just an event count and the last event.
 - Hook requests are acknowledged with an empty `200` instead of a JSON `{}` body, so the server never sends back a decision.
 - Raw hook recording is now opt in (`CREW_COTTAGE_RECORD=1`).
+- The first snapshot of every connection plays no effects, not only the first after a page load, so a page that reconnects never replays sounds, confetti or handoffs it missed. The header says "Reconnecting" where it said "Disconnected".
+- The snapshot carries three more times for the "for how long" columns: `tool.at`, a session's `lastAt` and a visitor's `lastEventAt`.
+- The page's icon is the app icon instead of none.
 
 ### Security
 
@@ -55,6 +63,8 @@ All notable changes to Crew Cottage are listed here. The format follows [Keep a 
 - The page writes hook text with `textContent` or canvas text only, never as HTML.
 - The data directory is created with mode `0700` and its files with `0600`.
 - Raw recording is off unless enabled, and fixtures are redacted and privacy-checked before they are kept.
+- Hub mode serves exactly five files to a browser that is not paired yet: the web app manifest and the four app icons, `GET` only. They are fixed files from the repository with nothing about your office in them, and every other check (hub on, no Funnel, `Host`, HTTPS, the login list, cross-site and `Origin` rules) still applies to them. Everything else still needs the session. The reasoning is in `docs/DEVICES.md`.
+- The pairing page may load its own icon and manifest (`img-src 'self'; manifest-src 'self'`), still runs no script, and sends a browser that is already paired on to the office.
 
 ## [1.0.0] - 2026-12-15
 

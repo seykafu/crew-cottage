@@ -69,7 +69,20 @@ Run `npm run unautostart` to stop the office and remove the LaunchAgent. Your ho
 - **Chalkboard and task history.** The chalkboard counts today's finished tasks per desk, with `X` for Codex and `V` for visitors. Click it, or "Today's board", for the day's task list. Click a crew member to see their latest output and history. Each desk keeps its last 50 entries, and the newest 5 keep the full output.
 - **Khione and Oreo.** The office cat and dog. Every five minutes or so Khione leaves her bed for a while: on to the desk of whoever has been working longest, where she naps beside the keyboard, or under a window, on the rug or on the hot desk. Oreo lies on the rug by the table, follows Kasey when he walks out through the gate to a desk and back, and now and then trots off to meet a visitor or someone walking back to the table. Click or tap either one to pet it (the two buttons under the crew list do the same from the keyboard). Nobody has to walk round them.
 - **Day and night.** The room follows the clock in Toronto (`America/Toronto`). Night is 19:00 to 06:59, with twilight at 07:00 and 18:00. The day's counts reset at midnight Toronto time.
+- **"Needs you" strip.** Whenever something is waiting on you (the red "!"), a strip above the room says who (the crew member, the visitor or "Session"), on which project and device, what the notification said (cut to 140 characters) and for how long, counting up. Click or tap a row to open that desk in the panel. The longest wait is first; past three rows it says "+2 more", which opens the rest. The strip goes when the alert does. The count is in the tab title too: `(1) Crew Cottage`.
 - **Sound is off by default.** The "Sound off" button in the header turns it on. The choice is remembered in your browser.
+- **Keep screen on.** In browsers with a screen wake lock, a second header button, off by default and remembered the same way, keeps the display from dimming while the office is showing.
+
+### On a phone
+
+Open from a phone (through hub mode, below), the page is a companion for the computer where the work runs:
+
+- The room keeps its place at the top. Under it, in place of the crew list, is a short list of what is going on now: one row per busy session or agent with its project and device, what it is doing (the tool, "thinking", "waiting", "handed over", "needs you", "lost track") and for how long. Everyone idle is one line, "5 at the table", which opens the full crew list. Rows and buttons are at least 44 CSS pixels tall and nothing scrolls sideways from 320 pixels up.
+- A single "needs you" row stays at the top of the screen while you scroll.
+- **Add to Home Screen** gives it an icon (Khione on the table) and opens it full screen: Safari's Share menu on iOS, "Install app" in Chrome. There is no service worker and nothing works offline. On iOS the Home Screen app is paired apart from Safari and may ask for a pairing code of its own; see [docs/DEVICES.md](docs/DEVICES.md).
+- When the phone wakes or you switch back to the page, it reconnects at once and says "Reconnecting" until the office answers. It never replays the sounds, confetti or handoffs it slept through. If the pairing has expired it shows the pairing page.
+
+The strip tells you that something is waiting; you still answer it in Claude Code. Nothing is pushed to the phone while the page is closed.
 
 ## How it works
 
@@ -187,6 +200,8 @@ npm run check-assets
 
 Without a manifest it prints "no assets, procedural fallback in use". Each missing or broken image or sound falls back on its own. Add `?procedural=1` to the page URL to ignore the manifest entirely.
 
+The app icons in `public/icons/` (Home Screen, 192 and 512 pixels, and a maskable one) are separate from this: they are not in the asset manifest and `check-assets` does not look at them. They are drawn by `npm run icons` (`bin/make-icons.js`) from Khione's sheet and the table and floor colours, so run it again if her art changes; a test fails if the committed files and the script disagree.
+
 ## Tests
 
 ```
@@ -208,7 +223,8 @@ The recorder redacts as it writes. Home paths and your user name become `/home/u
 ## Accessibility
 
 - The crew list is keyboard friendly. Tab into it, then use Up and Down to move between people, Home and End to jump to the first and last, and Enter or Space to select.
-- The selected person is marked with `aria-pressed` and `aria-current`. "Today's board" and "Sound" are real buttons with `aria-pressed`.
+- The selected person is marked with `aria-pressed` and `aria-current`. "Today's board", "Sound" and "Keep screen on" are real buttons with `aria-pressed`.
+- The "needs you" strip is a polite live region (`aria-live="polite"`): a screen reader announces a new alert when it is next idle and is told the time the wait began, not a counter that changes every second. The strip appears and goes without animation. Opening a desk from the strip or the list moves focus to that desk's heading.
 - With reduced motion turned on in your system settings, people do not walk or bob, and the scene redraws only when something changes. CSS transitions are off. The idle gags, desk particles and confetti are off too, and the cat and the dog stay where they lie; add `?calm=1` to switch only those off.
 - Khione and Oreo each have a button under the crew list, labelled with what they are doing ("Pet Khione, asleep on Writer's desk"). It pets them, as a click or a tap on the animal does; on a phone the tap target is at least 44 CSS pixels across.
 
@@ -220,6 +236,7 @@ bin/
   hooks.js           install or remove the Claude Code hooks (npm run hooks / unhooks)
   record-fixtures.js turn a raw recording into redacted test fixtures
   check-assets.js    validate public/assets (manifest, PNGs, palette, audio)
+  make-icons.js      draw the app icons in public/icons from the room's art (npm run icons)
 lib/
   constants.js       timeouts, caps and limits
   roster.js          the crew: ids, labels, models, props
@@ -236,11 +253,13 @@ public/
   index.html, style.css   the page
   game.js            canvas renderer and page wiring
   anim.js            animation model: layout, walking, poses
-  panel.js           side panel: roster, detail, board, log
+  panel.js           side panel: roster, detail, board, log, the "needs you" strip and the phone list
+  companion.js       who is waiting, the room in words, the stream that reconnects, keep screen on
   audio.js           sound toggle and synthesized effects
   assets.js          manifest loader and validator
   demo.js            scripted frames for ?demo=1
   assets/            optional art and audio (see its README)
+  manifest.webmanifest, icons/   the Home Screen app's name and icons
 test/                node:test suites, fixtures and replay helpers
 docs/DESIGN.md       event model and state machine design
 ```
