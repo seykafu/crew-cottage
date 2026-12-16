@@ -618,6 +618,27 @@ export const sequences = {
 | Stale or replayed effects | never played (5.1 cursor and `EFFECT_TTL_MS`) |
 | Unknown effect type | ignored |
 
+### 9.1 The pets
+
+Khione (the cat) and Oreo (the dog) are the page's own: nothing about them is in the snapshot, and
+the server knows nothing of them. The model (`scene.roam`, "Pets on the move" in `public/anim.js`)
+says where each is, what it is doing and which frame shows; the renderer draws that and decides
+nothing. Everything follows from the scene's own time and what the scene already holds, so the same
+minutes always play the same way.
+
+| Rule | Detail |
+|---|---|
+| Khione's outings | one in every five minutes of scene time, starting 120 to 170 s into them (`catTripAt`, a hash of the cycle's number). One stop of 70 to 100 s, or in every third outing or so two of 45 to 55 s; she turns for home 125 s after leaving at the latest, so she is out of her bed about a third of the time |
+| Where she goes | settled as she leaves each place (`catPick`): the desk of whoever has sat working longest (the oldest open run's `startedAt` when the snapshot has one, else how long the scene has seen them sitting), two times in three at once and otherwise as her second stop; else under a window, on the rug by the table or on the hot desk. Never the same kind of place twice in one outing |
+| On a desk | she walks to the floor at the desk's left end, hops up, sits, and after 5 s curls up asleep; she wakes a little before she leaves. Drawn on the desk top, in front of the desk and behind bubbles and name plates |
+| Oreo and Kasey | when Kasey's handoff walk begins (`job.phase` `out`) and Oreo has lain for 45 s, he follows: two tiles behind along the way Kasey went, sitting down near by when Kasey stops, back behind him, and home when Kasey steps into the gate |
+| Oreo and the others | a visitor coming in at the door is a chance (one in two), a crew member setting off back to the table another (one in three): he trots to within two tiles, walks behind, sits a moment beside them when they arrive, and goes home. 40 s at most |
+| Where pets walk | where people may (`isBlocked`), less the hole in the table, its gate and the door. People's paths never take a pet into account |
+| Where pets settle | never where someone stands (the table's sides, the gate and the tile outside it, the waiting places, each desk's standing tile, the hot desk's places, the door), never on a desk's name plate (the seat's row and the one below, two tiles either way), never under the bubble of a desk in use, never beside a visitor's name, never on the other's place |
+| Petting | `{ t: 'pet', who: 'cat' or 'dog' }`, an effect the page makes itself on a click, a tap or the panel's button: 1.8 s of the happy frame (hearts and a slow blink; wag and pant). A walking pet stops for it |
+| The demo's cue | `{ t: 'stroll', who: 'cat', stay }` in a demo frame's `cues` sends Khione out at once, to the longest-working desk if there is one. No server sends it |
+| Reduced motion, `?calm=1` | both pets are in their places, still. Petting shows one still frame |
+
 ## 10. Test plan
 
 `node --test`. No real timers, clock or home directory: the harness injects them.

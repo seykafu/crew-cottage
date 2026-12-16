@@ -19,11 +19,15 @@
     <span role="status" id="connection">Connecting</span>
   </header>
   <main>
-    <canvas width="800" height="544" role="img" aria-label="Kasey stands in the middle of an octagon meeting table with his crew around it, one at each side. Whoever has work walks to a desk by the wall. The panel beside the room lists what each of them is doing."></canvas>
+    <canvas width="800" height="544" role="img" aria-label="Kasey stands in the middle of an octagon meeting table with his crew around it, one at each side. Whoever has work walks to a desk by the wall. Khione the cat and Oreo the dog wander the room: click or tap one to pet it. The panel beside the room lists what each of them is doing."></canvas>
     <aside id="panel">
       <h2 id="crew-heading">The crew</h2>
       <ul id="roster" aria-labelledby="crew-heading"></ul>
       <button type="button" id="board-button" aria-pressed="false">Today's board</button>
+      <div id="pets" role="group" aria-label="The office pets">
+        <button type="button" id="pet-cat" title="Pet Khione"><canvas width="48" height="40" aria-hidden="true"></canvas><span class="who"><span>Khione</span><small>in her bed</small></span></button>
+        <button type="button" id="pet-dog" title="Pet Oreo"><canvas width="48" height="40" aria-hidden="true"></canvas><span class="who"><span>Oreo</span><small>on the rug by the table</small></span></button>
+      </div>
       <section id="detail" aria-labelledby="name">
         <h2 id="name">Kasey</h2>
         <p id="prop"></p>

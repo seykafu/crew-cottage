@@ -59,7 +59,11 @@ button[aria-pressed=true] { background: #486251; box-shadow: inset 3px 0 #ffc375
 small { color: #c9dabd; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .today { min-width: 18px; text-align: center; color: #172b2b; background: #ffc375; font-weight: bold; padding: 0 4px }
 .today:empty { visibility: hidden }
-#board-button { justify-content: center; border: 1px solid #557366; margin-bottom: 12px }
+#board-button { justify-content: center; border: 1px solid #557366; margin-bottom: 6px }
+#pets { display: flex; gap: 6px; margin-bottom: 12px }
+#pets button { flex: 1; min-width: 0; border: 1px solid #557366; padding: 3px 6px }
+#pets canvas { width: 24px; height: 20px; flex: none }
+#pets small { white-space: normal }
 #detail, #activity { border-top: 1px solid #557366; padding-top: 10px }
 #activity { margin-top: 12px }
 #activity h3 { margin-top: 0 }

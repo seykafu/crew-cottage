@@ -36,7 +36,10 @@ function fixture(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const manifest = { version: 1, tile: 16, palette: ['#abcdef'],
     tiles: { image: 'tileset.png', frames: { floor: [0, 0, 16, 16] } } }
-  function write(name, data) { fs.writeFileSync(path.join(dir, name), data) }
+  function write(name, data) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, name), data)
+  }
   function run() {
     write('manifest.json', JSON.stringify(manifest))
     return spawnSync(process.execPath, [require.resolve('../bin/check-assets.js'), dir], { encoding: 'utf8' })
@@ -198,4 +201,86 @@ test('checker accepts an optional cat_blink with the same footprint as cat', t =
   const invalid = run()
   assert.equal(invalid.status, 1)
   assert.match(invalid.stderr, /cat_blink invalid rectangle \(expected 46x28\)/)
+})
+
+test('checker: the pet sheets and cat_bed are optional, and exact when they are there', t => {
+  const { run, write, manifest } = fixture(t)
+  // One opaque pixel of the palette's colour in an otherwise clear indexed image.
+  const indexed = (width, height) => {
+    const rows = Buffer.alloc((width + 1) * height)
+    rows[1] = 1
+    return png(width, height, rows, true)
+  }
+  write('tileset.png', indexed(138, 28))
+  manifest.scale = 2
+  manifest.tile = 32
+  manifest.tiles.frames = { cat: [0, 0, 46, 28], cat_blink: [46, 0, 46, 28] }
+  // Neither: today's manifest.
+  const neither = run()
+  assert.equal(neither.status, 0, neither.stderr)
+  assert.doesNotMatch(neither.stdout, /sheet/)
+
+  // The empty bed has the footprint of the cat's.
+  manifest.tiles.frames.cat_bed = [92, 0, 46, 28]
+  assert.equal(run().status, 0)
+  manifest.tiles.frames.cat_bed = [92, 0, 46, 26]
+  const bed = run()
+  assert.equal(bed.status, 1)
+  assert.match(bed.stderr, /cat_bed invalid rectangle \(expected 46x28\)/)
+  manifest.tiles.frames.cat_bed = [92, 0, 46, 28]
+
+  // Declared before the art is in the folder: a note, not an error.
+  const rows = ['walk_down', 'walk_up', 'walk_left', 'walk_right', 'sit', 'sleep']
+  const sheet = name => ({ image: 'pets/' + name + '.png', frameWidth: 48, frameHeight: 40,
+    animations: Object.fromEntries(rows.map((row, r) => [row, [0, 1, 2, 3].map(i => [i * 48, r * 40, 48, 40])])) })
+  manifest.pets = { khione: sheet('khione'), oreo: sheet('oreo') }
+  const early = run()
+  assert.equal(early.status, 0, early.stderr)
+  assert.match(early.stdout, /1 PNGs/)
+  assert.match(early.stdout, /no sheet for khione yet \(pets\/khione\.png\), drawn in code/)
+  assert.match(early.stdout, /no sheet for oreo yet/)
+
+  // In the folder: 192 by 240, counted with the rest.
+  write('pets/khione.png', indexed(192, 240))
+  const one = run()
+  assert.equal(one.status, 0, one.stderr)
+  assert.match(one.stdout, /2 PNGs/)
+  assert.doesNotMatch(one.stdout, /no sheet for khione/)
+  assert.match(one.stdout, /no sheet for oreo yet/)
+  write('pets/oreo.png', indexed(192, 240))
+  const both = run()
+  assert.equal(both.status, 0, both.stderr)
+  assert.match(both.stdout, /3 PNGs, 1 opaque/)
+  assert.doesNotMatch(both.stdout, /no sheet/)
+
+  // The wrong size, either way, is refused by name.
+  for (const [width, height] of [[192, 200], [96, 120], [200, 240], [384, 480]]) {
+    write('pets/oreo.png', indexed(width, height))
+    const wrong = run()
+    assert.equal(wrong.status, 1, width + 'x' + height)
+    assert.match(wrong.stderr, new RegExp('pets/oreo\\.png: ' + width + 'x' + height + ', expected 192x240'))
+    assert.doesNotMatch(wrong.stderr, /khione/)
+  }
+  // So are a colour off the palette, soft alpha, a cell out of place and a sheet for a third pet.
+  const rgba = (r, g, b, a) => {
+    const data = Buffer.alloc((192 * 4 + 1) * 240)
+    data.set([r, g, b, a], 1)
+    return png(192, 240, data)
+  }
+  write('pets/oreo.png', rgba(1, 2, 3, 255))
+  assert.match(run().stderr, /Missing from palette: #010203/)
+  write('pets/oreo.png', rgba(171, 205, 239, 128))
+  assert.match(run().stderr, /alpha 0 or 255/)
+  write('pets/oreo.png', rgba(171, 205, 239, 255))
+  assert.equal(run().status, 0)
+  manifest.pets.oreo.animations.sleep[3] = [144, 160, 48, 40]
+  assert.match(run().stderr, /oreo\.sleep\[3\] expected at 144,200/)
+  manifest.pets.oreo = sheet('oreo')
+  manifest.pets.oreo.frameHeight = 48
+  assert.match(run().stderr, /oreo expected 48x40 frame size/)
+  manifest.pets.oreo = sheet('oreo')
+  manifest.pets.rex = sheet('oreo')
+  assert.equal(run().status, 1)
+  delete manifest.pets.rex
+  assert.equal(run().status, 0)
 })
