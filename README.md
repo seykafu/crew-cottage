@@ -67,6 +67,7 @@ Run `npm run unautostart` to stop the office and remove the LaunchAgent. Your ho
 - **Visitors.** Agents that are not on the crew come in through the door and sit at the hot desk. A "+N" shows when more visitors are in than the room shows.
 - **"Lost track".** An agent that sends no events for 30 minutes shows "lost track". Codex gets 2 hours, because nothing fires while its background shell runs. A run is exempt while it has an alert open or has child runs of its own. A lost run is removed after 6 hours, or after 24 hours if a Codex result file is still being watched.
 - **Chalkboard and task history.** The chalkboard counts today's finished tasks per desk, with `X` for Codex and `V` for visitors. Click it, or "Today's board", for the day's task list. Click a crew member to see their latest output and history. Each desk keeps its last 50 entries, and the newest 5 keep the full output.
+- **Khione and Oreo.** The office cat and dog. Every five minutes or so Khione leaves her bed for a while: on to the desk of whoever has been working longest, where she naps beside the keyboard, or under a window, on the rug or on the hot desk. Oreo lies on the rug by the table, follows Kasey when he walks out through the gate to a desk and back, and now and then trots off to meet a visitor or someone walking back to the table. Click or tap either one to pet it (the two buttons under the crew list do the same from the keyboard). Nobody has to walk round them.
 - **Day and night.** The room follows the clock in Toronto (`America/Toronto`). Night is 19:00 to 06:59, with twilight at 07:00 and 18:00. The day's counts reset at midnight Toronto time.
 - **Sound is off by default.** The "Sound off" button in the header turns it on. The choice is remembered in your browser.
 
@@ -141,7 +142,7 @@ Each hook looks like this:
 | `?hour=N` | page URL | Pretend it is hour `N` (0 to 23) in Toronto. Useful for seeing day, twilight and night. | real time |
 | `?demo=1` | page URL | Play a scripted demo instead of connecting to the server. | off |
 | `?procedural=1` | page URL | Ignore any art and audio assets and draw everything procedurally. | off |
-| `?calm=1` | page URL | A still room: no idle gags, particles, thought-bubble dots or confetti. Walking and handoffs stay. | off |
+| `?calm=1` | page URL | A still room: no idle gags, particles, thought-bubble dots or confetti, and the cat and the dog stay in their places. Walking and handoffs stay. | off |
 
 If you change the server port, run `npm run hooks -- --port N` so the hooks point at it.
 
@@ -208,7 +209,8 @@ The recorder redacts as it writes. Home paths and your user name become `/home/u
 
 - The crew list is keyboard friendly. Tab into it, then use Up and Down to move between people, Home and End to jump to the first and last, and Enter or Space to select.
 - The selected person is marked with `aria-pressed` and `aria-current`. "Today's board" and "Sound" are real buttons with `aria-pressed`.
-- With reduced motion turned on in your system settings, people do not walk or bob, and the scene redraws only when something changes. CSS transitions are off. The idle gags, desk particles and confetti are off too; add `?calm=1` to switch only those off.
+- With reduced motion turned on in your system settings, people do not walk or bob, and the scene redraws only when something changes. CSS transitions are off. The idle gags, desk particles and confetti are off too, and the cat and the dog stay where they lie; add `?calm=1` to switch only those off.
+- Khione and Oreo each have a button under the crew list, labelled with what they are doing ("Pet Khione, asleep on Writer's desk"). It pets them, as a click or a tap on the animal does; on a phone the tap target is at least 44 CSS pixels across.
 
 ## Project layout
 

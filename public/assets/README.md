@@ -48,8 +48,9 @@ Replace the rectangles and palette with the actual sheet coordinates and colours
 - The optional top-level `scale` is 1 (default) or 2. Set `tile` to 16 × scale.
   The room is 400×272 logical pixels (25×17 tiles of 16) on an 800×544 canvas.
   Each scale-2 source pixel maps to one backing pixel at normal sprite size.
-- Include version, tile and palette. Characters, tiles and audio are independent
-  optional sections. Omit individual characters, tiles or sounds as needed.
+- Include version, tile and palette. Characters, pets, tiles and audio are independent
+  optional sections. Omit individual characters, tiles or sounds as needed. The two
+  pet sheets have a section of their own: see Pets below.
   An unavailable image, animation or invalid frame leaves the matching drawing
   procedural. If only `cat_blink` is unavailable, the renderer keeps showing `cat`.
   The checker requires all seven animations for each declared character.
@@ -102,6 +103,7 @@ status marks, evening tint and lamp glow out of the art.
 | lamp_off | 13×18 | Day |
 | cat | 23×14 | (370, 116). Khione, a white Persian, awake in her green bed |
 | cat_blink | 23×14 | Optional. Same placement and art as `cat`, with both eyes closed |
+| cat_bed | 23×14 | Optional. Same placement as `cat`: her bed with nobody in it |
 | door | 28×42 | (282, 6). Include frame |
 | prop_monitor | 17×15 | Builder |
 | prop_typewriter | 17×16 | Writer, including paper |
@@ -115,6 +117,11 @@ status marks, evening tint and lamp glow out of the art.
 The optional `cat_blink` tile matches `cat` exactly in size (46×28 art pixels at
 scale 2). Keep the ears, fur and bed aligned so only the eyes change during a
 slow blink.
+
+The optional `cat_bed` tile is the same bed, empty, in the same 46×28 art pixels:
+it is drawn in place of `cat` while Khione is out of it (see Pets below). Keep the
+bed where it is in `cat`, so that nothing jumps when she leaves or comes back.
+Without it the page draws an empty bed in code, in the colours of the `cat` tile's.
 
 Two footprints changed when the room grew. Art made to the old size still passes
 the checker, which prints an `older footprint` note for it.
@@ -170,7 +177,8 @@ slate, one pixel in from its edge, and never outside it.
 
 ## Optional decor
 
-Each item appears only when its tile is available: there is no procedural stand-in.
+Each item appears only when its tile is available: there is no procedural stand-in
+(but for the dog, who is drawn in code where there is no `dog` tile: see Pets).
 The renderer adds a stand under each tabletop item. Include only the object in
 those frames. Floor items block the tile under their base, so nobody walks through
 them.
@@ -193,5 +201,63 @@ is the floor tile from (112, 192) to (128, 208).
 The cat and the dog move a little now and then (an ear, a stretch, a wagging tail, a
 lifted head). The page does that by shifting pixels of these two frames, so it needs to
 know where things are on them: `layout.cat` (`ear`, `seam`) and `layout.optional.dog`
-(`tail`, `seam`) in `public/anim.js`, measured in logical pixels from each frame's top
-left. Redraw either animal and those numbers want measuring again.
+(`tail`, `seam`, and `tongue`, the pixel under his mouth where it shows when he pants)
+in `public/anim.js`, measured in logical pixels from each frame's top left. Redraw
+either animal and those numbers want measuring again.
+
+## Pets
+
+Khione (the cat) and Oreo (the dog) leave their places and walk about. In her bed
+Khione is the `cat` tile, and on the rug Oreo is the `dog` tile, exactly as above.
+Anywhere else each is a frame of its own sheet, declared under the optional top-level
+`pets`, which mirrors `characters`:
+
+```json
+"pets": {
+  "khione": {
+    "image": "pets/khione.png",
+    "frameWidth": 48,
+    "frameHeight": 40,
+    "animations": {
+      "walk_down":  [[0,0,48,40],   [48,0,48,40],   [96,0,48,40],   [144,0,48,40]],
+      "walk_up":    [[0,40,48,40],  [48,40,48,40],  [96,40,48,40],  [144,40,48,40]],
+      "walk_left":  [[0,80,48,40],  [48,80,48,40],  [96,80,48,40],  [144,80,48,40]],
+      "walk_right": [[0,120,48,40], [48,120,48,40], [96,120,48,40], [144,120,48,40]],
+      "sit":        [[0,160,48,40], [48,160,48,40], [96,160,48,40], [144,160,48,40]],
+      "sleep":      [[0,200,48,40], [48,200,48,40], [96,200,48,40], [144,200,48,40]]
+    }
+  },
+  "oreo": { "image": "pets/oreo.png", "frameWidth": 48, "frameHeight": 40, "animations": { "...": "the same six rows" } }
+}
+```
+
+- The IDs are `khione` and `oreo`, and there are no others.
+- A sheet is four columns by six rows of cells 24×20 logical pixels: 48×40 art pixels
+  at scale 2, so the PNG is exactly 192×240 (96×120 at scale 1). `frameWidth` and
+  `frameHeight` are the cell's size in art pixels.
+- The rows, top to bottom, are `walk_down`, `walk_up`, `walk_left`, `walk_right`, `sit`
+  and `sleep`, four frames each, and every rectangle is the cell its row and column
+  say: frame `i` of row `r` is `[i × frameWidth, r × frameHeight, frameWidth, frameHeight]`.
+- `sit`: frame 0 idle, 1 a blink, 2 an ear or tail twitch, 3 happy (purring for the cat,
+  panting for the dog; it is what a petted pet shows). `sleep`: frames 0 and 1 are one
+  breath; 2 and 3 repeat them or are a small stretch, played as the pet wakes.
+- In every cell the feet rest on art row 37 (two art pixels of margin below) and the
+  animal is centred across the cell. The page puts the cell's column 12 (logical) over
+  the middle of the floor tile the pet is on and the cell's bottom 13 pixels below the
+  tile's top; on a desk the cat is drawn at the desk's left end, on its top. The cat is about
+  28×20 art pixels, the dog about 40×28.
+- Same palette, same alpha rule and same PNG kinds as every other sheet.
+
+Both sheets, and `cat_bed`, are optional, each on its own:
+
+- No `pets` section, no entry for one pet, or an entry whose PNG is not in the folder
+  (or fails to load in the browser): that pet is drawn in code, walking, sitting and
+  asleep, in the renderer's own colours. `npm run check-assets` passes, and prints a
+  `no sheet for ... yet` note for an entry without its PNG.
+- A PNG that is there must be right: exactly 192×240 at scale 2, every colour in the
+  palette, alpha 0 or 255, all six rows of four cells. Otherwise the checker fails,
+  and the page falls back to the code-drawn pet.
+- `?procedural=1` uses neither the sheets nor the tiles, like everything else.
+
+What the pets do, and when, is the model's business (`scene.roam`, "Pets on the move"
+in `public/anim.js`); the art only has to stand, walk, sit and sleep.

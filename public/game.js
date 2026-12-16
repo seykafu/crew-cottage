@@ -2,7 +2,7 @@ import { createPanel } from './panel.js'
 
 // The animation model and the demo script are classic scripts loaded before this module.
 const { layout, characterPosition, chairPositions, frameAt, standFrame, advance, effectsCursor, truncate, roomSize,
-        isCrew, textWidth, boardSlates, boardLayout, calmRoom, catBlink, TILE, WIDTH: W, HEIGHT: H } = globalThis.CrewAnim
+        isCrew, textWidth, boardSlates, boardLayout, calmRoom, catBlink, PET_MS, TILE, WIDTH: W, HEIGHT: H } = globalThis.CrewAnim
 export { layout }
 
 const canvas = document.querySelector('main > canvas')
@@ -37,6 +37,10 @@ let cursor = null
 let queued = []          // effects waiting for the next tick
 let last = performance.now()
 let hits = []            // clickable boxes from the last render: { x, y, w, h, key }
+let petHits = []         // and the pets': { x, y, w, h, pet }, 'cat' or 'dog'
+let pointer = null       // the mouse over the room, in room pixels: [x, y]
+let hover = null         // the pet under it in the last render, which shows its name
+const petButtons = []    // the panel's two: { who, button, status, c, words }
 let roster = []
 let panel = null
 let assets = null
@@ -59,6 +63,7 @@ if (params.get('procedural') !== '1') {
     for (const [id, icon] of icons) {
       if (assets.characters[id]?.image === path) drawIcon(id, icon)
     }
+    drawPetIcons()
     if (scene) render()
   })
 }
@@ -883,6 +888,19 @@ const motes = {
     p(gold, 0, 0, 2, 4)
     p(gold, 0, 5, 2, 1)
   },
+  // A heart over a petted cat: small as it leaves her, whole as it rises.
+  heart(p, v) {
+    const pink = '#f087a3'
+    if (!v) {
+      p(pink, 0, 0, 3, 1)
+      return p(pink, 1, 1)
+    }
+    p(pink, 0, 0, 2, 2)
+    p(pink, 3, 0, 2, 2)
+    p(pink, 1, 1, 3, 2)
+    p(pink, 2, 3)
+    p(paper, 0, 0)
+  },
   // Beside a tapping foot: a line on the floor and two flecks going up, dark and pale so that
   // one of them shows on any floor.
   tap(p) {
@@ -1063,17 +1081,343 @@ function drawSprite(kind, id, pose, frame, direction, x, y, target = ctx) {
   if (kind === 'alert') alertMark(x, y)
 }
 
+// ---- The pets, out of their places ----
+// Khione and Oreo away from the bed and the rug: a frame of their sheet when the manifest has
+// one (`pets` in public/assets/README.md), else the drawings below. Each fills a cell of 24 by
+// 20 with the feet on row 18, like the sheets. WHERE they are and WHAT they do is the model's
+// business (`scene.roam`, "Pets on the move" in anim.js); nothing is decided here.
+
+const petIds = { cat: 'khione', dog: 'oreo' }
+const petNames = { cat: 'Khione', dog: 'Oreo' }
+const fur = '#d7e9e3', furShade = '#d2d4d6', coat = '#1c1b20'
+const catInks = { w: paper, f: fur, s: furShade, g: '#4f9d5d', k: dark, p: '#f087a3', n: '#8f959d' }
+const dogInks = { k: coat, w: paper, e: honey, n: ink, p: '#f087a3', s: '#34313a' }
+
+// One letter a pixel; `flip` mirrors the rows, for the other way round.
+function pixels(c, rows, inks, x, y, flip) {
+  for (let j = 0; j < rows.length; j++) {
+    const row = rows[j], n = row.length
+    for (let i = 0; i < n; i++) {
+      const letter = row[flip ? n - 1 - i : i]
+      if (letter === '.') continue
+      c.fillStyle = inks[letter]
+      c.fillRect(x + i, y + j, 1, 1)
+    }
+  }
+}
+// Two paws under a body seen from the front or the back: one lifted on every other step.
+function paws(c, color, tip, x, y, tall, gap, frame) {
+  for (const side of [0, 1]) {
+    const up = frame % 2 === 0 && frame / 2 === side ? 1 : 0
+    c.fillStyle = color
+    c.fillRect(x + side * gap, y, 2, tall - up)
+    c.fillStyle = tip
+    c.fillRect(x + side * gap, y + tall - up - 1, 2, 1)
+  }
+}
+// Four legs under a body seen from the side, a pair about `front` and a pair about `hind`:
+// one pair apart and the other together, all four down, then the other way round.
+function legs(c, color, tip, x, y, tall, front, hind, frame) {
+  for (const fore of [true, false]) {
+    const apart = frame % 2 ? 2 : (frame === 0) === fore ? 3 : 1
+    for (const side of [-1, 1]) {
+      const left = x + (fore ? front : hind) + side * apart - (side < 0 ? 1 : 0)
+      const up = apart === 3 && side < 0 ? 1 : 0
+      c.fillStyle = color
+      c.fillRect(left, y, 2, tall - up)
+      c.fillStyle = tip
+      c.fillRect(left, y + tall - up - 1, 2, 1)
+    }
+  }
+}
+
+const catArt = {
+  side: [
+    '.............ww.',
+    '.f.f.........wwf',
+    'wwwwf.........ff',
+    'fgwwwwwwwwwwwwff',
+    'pfwwffffffffffs.',
+    '.ffffffffffffss.',
+    '..sfffffffffss..',
+    '..ssfffffffsss..'
+  ],
+  front: [
+    '.f........f.',
+    'fwf......fwf',
+    'fwwwwwwwwwwf',
+    'fwgkwwwwkgwf',
+    'fwwwwppwwwwf',
+    'sffwwwwwwffs',
+    '.sffffffffsw',
+    '.ssffffffssw'
+  ],
+  back: [
+    '.f........f.',
+    'fwf......fwf',
+    'fwwwwwwwwwwf',
+    'fwwwwwwwwwwf',
+    'ffwwwwwwwwff',
+    'sffffwwffffs',
+    '.sfffwwfffs.',
+    '.ssffwwffss.'
+  ],
+  sit: [
+    '..f........f..',
+    '.fwf......fwf.',
+    '.fwwwwwwwwwwf.',
+    '.fwgkwwwwkgwf.',
+    '.fwwwwppwwwwf.',
+    '.sffwwwwwwffs.',
+    '..ffwwwwwwff..',
+    '.fffwwwwwwfff.',
+    '.ffffwwwwffffw',
+    'sffwwffffwwfww',
+    '.ssww.ss.wwsw.'
+  ],
+  sleep: [
+    '....fwwwwwww....',
+    '.f.fwwwwwwwwww..',
+    'fwwwwwfffffffff.',
+    'fnnwwfffffffffff',
+    'pwwwffffffffwwwf',
+    '.sssssssssssss..'
+  ]
+}
+// The eyes of the sitting cat: shut, and shut and pleased.
+const catShut = '.fwnnwwwwnnwf.', catGlad = '.fwkkwwwwkkwf.', catBlush = '.fpwwwppwwwpf.'
+
+const dogArt = {
+  side: [
+    '..kk................',
+    '.kkkk..............w',
+    '.kkekk............kk',
+    'wwkkkk...........kk.',
+    'nwwkkkwwkkkkkkkkkkk.',
+    '.wwkkwwwkkkkkkkkkkk.',
+    '...kwwwwkkkkkkkkkkk.',
+    '....wwwkkkkkkkkkkkk.',
+    '....wwkkkkkkkkkkkkk.',
+    '....kkkkkkkkkkkkkk..',
+    '....sskkkkkkkkkkss..'
+  ],
+  front: [
+    '.kk......kk.',
+    'kkkk....kkkk',
+    'kkkkkwwkkkkk',
+    '.kekkwwkkek.',
+    '.kkkwwwwkkk.',
+    '..kwwnnwwk..',
+    '..kkwwwwkk..',
+    '.kkwwwwwwkk.',
+    '.kkwwwwwwkkk',
+    '.kkkwwwwkkkw',
+    '.kkkkwwkkkk.'
+  ],
+  back: [
+    '.kk......kk.',
+    'kkkk....kkkk',
+    'kkkkkkkkkkkk',
+    '.kkkkkkkkkk.',
+    '.kkkkkkkkkk.',
+    '..kwwwwwwk..',
+    '.kkkkkkkkkk.',
+    '.kkkkkwkkkk.',
+    '.kkkkkwkkkk.',
+    '.kkkkkkkkkk.',
+    '.kkkkkkkkkk.'
+  ],
+  sit: [
+    '..kk......kk..',
+    '.kkkk....kkkk.',
+    '.kkkkkwwkkkkk.',
+    '..kekkwwkkek..',
+    '..kkkwwwwkkk..',
+    '...kwwnnwwk...',
+    '...kkwwwwkk...',
+    '..kkwwwwwwkk..',
+    '.kkkwwwwwwkkk.',
+    '.kkkwwwwwwkkk.',
+    '.kkkkwwwwkkkk.',
+    '.kkkkwwwwkkkk.',
+    '.kkwwkkkkwwkk.',
+    '.kwwwkkkkwwwk.'
+  ],
+  sleep: [
+    '..kk................',
+    '.kkkkk..kkkkkkkk....',
+    'kkekkkkkkkkkkkkkkk..',
+    'wwkkkwwkkkkkkkkkkkk.',
+    'nwwkwwwkkkkkkkkkkkkk',
+    'wwwwwwkkkkkkkkkkkkkw',
+    '.wwww.sskkkkkkkkssww'
+  ]
+}
+
+const codePets = {
+  khione(c, x, y, pose, frame, dir) {
+    if (pose === 'walk' && (dir === 'left' || dir === 'right')) {
+      pixels(c, catArt.side, catInks, x + 4, y + 9, dir === 'right')
+      legs(c, fur, paper, x + 4, y + 17, 2, dir === 'right' ? 11 : 4, dir === 'right' ? 4 : 11, frame)
+    } else if (pose === 'walk') {
+      pixels(c, dir === 'up' ? catArt.back : catArt.front, catInks, x + 6, y + 9)
+      paws(c, fur, paper, x + 8, y + 17, 2, 6, frame)
+    } else if (pose === 'sleep') {
+      // Breathing: her back a pixel higher on every other frame.
+      const deep = frame % 2
+      if (deep) pixels(c, catArt.sleep.slice(0, 1), catInks, x + 4, y + 12)
+      pixels(c, catArt.sleep, catInks, x + 4, y + 13)
+    } else {
+      pixels(c, catArt.sit, catInks, x + 5, y + 8)
+      const p = brush(c, x + 5, y + 8)
+      if (frame === 1) pixels(c, [catShut], catInks, x + 5, y + 11)
+      if (frame === 2) {
+        p(fur, 11, -1)                              // an ear flicks
+        p(fur, 13, 7)                               // and the tail's tip
+      }
+      if (frame === 3) pixels(c, [catGlad, catBlush], catInks, x + 5, y + 11)
+    }
+  },
+  oreo(c, x, y, pose, frame, dir) {
+    if (pose === 'walk' && (dir === 'left' || dir === 'right')) {
+      pixels(c, dogArt.side, dogInks, x + 2, y + 5, dir === 'right')
+      legs(c, coat, paper, x + 2, y + 16, 3, dir === 'right' ? 13 : 6, dir === 'right' ? 4 : 15, frame)
+    } else if (pose === 'walk') {
+      pixels(c, dir === 'up' ? dogArt.back : dogArt.front, dogInks, x + 6, y + 5)
+      paws(c, coat, paper, x + 8, y + 16, 3, 6, frame)
+    } else if (pose === 'sleep') {
+      pixels(c, dogArt.sleep, dogInks, x + 2, y + 12)
+      if (frame % 2) brush(c, x + 2, y + 12)(coat, 9, 0, 6, 1)
+    } else {
+      pixels(c, dogArt.sit, dogInks, x + 5, y + 5)
+      const p = brush(c, x + 5, y + 5)
+      // The tail, down or (frames 2 and 3) up; the tongue out in frame 3.
+      const up = frame >= 2 ? 2 : 0
+      p(coat, 13, 11 - up, 2, 2)
+      p(paper, 15, 10 - up, 1, 2)
+      if (frame === 1) for (const a of [3, 10]) p(coat, a, 3)
+      if (frame === 3) {
+        p('#f087a3', 6, 6, 2, 2)
+        p(ink, 5, 6)
+        p(ink, 8, 6)
+      }
+    }
+  }
+}
+
+// A pet's frame with its cell's top left at `x`, `y`: the sheet's, else the drawing's.
+function drawPet(who, pose, frame, direction, x, y, target = ctx) {
+  const id = petIds[who]
+  const sprite = CrewAssets.lookup(assets, images, 'pet', id, pose, frame, direction)
+  if (sprite) {
+    const [sx, sy, sw, sh] = sprite.rect
+    target.imageSmoothingEnabled = false
+    target.drawImage(sprite.image, sx, sy, sw, sh, x, y, sw / assets.scale, sh / assets.scale)
+  } else codePets[id](target, x, y, pose, frame, direction)
+}
+
+// Khione's bed while she is out: the `cat_bed` tile; else, beside the art's `cat`, a bed in
+// that tile's own shape and colours; else the code-drawn cat's bed without the cat.
+const bedArt = [
+  '......ggggggggggg......',
+  '...ggiiiiiiiiiiiiigg...',
+  '.giiihhhhhhhhhhhhhiiig.',
+  'giihhhhhhhhhhhhhhhhhiig',
+  'giihhhhjjjjjjjjjhhhhiig',
+  '.iiihhhhhhhhhhhhhhhiiig',
+  '.giiiiihhhhhhhhhiiiiig.',
+  '...ghhhhhhhhhhhhhhhg...',
+  '......gghhhhhhhggg.....'
+]
+const bedInks = { g: '#283325', i: '#5a8873', h: '#3a584e', j: '#283325' }
+function emptyBed(x, y) {
+  if (tile('cat_bed', x - 2, y - 3)) return
+  if (tileSize('cat')) return pixels(ctx, bedArt, bedInks, x - 2, y + 2)
+  const p = brush(ctx, x - 2, y - 3)
+  p(dark, 2, 5, 19, 9)
+  p(dark, 0, 7, 23, 5)
+  p(leaf, 1, 7, 21, 5)
+  p(leaf, 3, 6, 17, 7)
+  p('#85a778', 3, 12, 17)
+  // The cushion, with the hollow she left in it.
+  p('#85a778', 4, 7, 15, 3)
+  p('#a9c690', 5, 7, 13, 1)
+  p('#5f8f66', 7, 8, 9, 2)
+  p(leaf, 9, 9, 5, 1)
+}
+
+// The pet whose box, grown by `reach` logical pixels each way, holds the point.
+function petAt(x, y, reach) {
+  for (const hit of petHits) {
+    const dx = Math.max(reach - hit.w / 2, 0), dy = Math.max(reach - hit.h / 2, 0)
+    if (x >= hit.x - dx && x < hit.x + hit.w + dx && y >= hit.y - dy && y < hit.y + hit.h + dy) return hit
+  }
+  return null
+}
+// What is at a point of the room, in its own 400 by 272 whatever size the page shows it at
+// (`width`, in CSS pixels): a pet, then a person, a desk or the board as ever, and where there
+// is none of those, a pet within a fingertip (44 CSS pixels across, which on a phone is a good
+// deal wider than a cat).
+function hitTest(x, y, width) {
+  const pet = petAt(x, y, 0)
+  if (pet) return pet
+  for (let i = hits.length - 1; i >= 0; i--) {
+    const hit = hits[i]
+    if (x >= hit.x && x < hit.x + hit.w && y >= hit.y && y < hit.y + hit.h) return hit
+  }
+  return petAt(x, y, 22 * W / width)
+}
+
+// What each pet is up to, in words: the panel's two buttons say it (and are how the keyboard pets them).
+const nameOf = key => roster.find(member => member.id === key)?.label ?? key
+function petWords(who, pet) {
+  if (who === 'cat') {
+    const nap = pet.asleep ? 'asleep ' : ''
+    switch (pet.doing) {
+      case 'home': return 'in her bed'
+      case 'walk': return 'out for a stroll'
+      case 'back': return 'on her way back to bed'
+      case 'desk': return nap + 'on ' + nameOf(pet.on) + "'s desk"
+      case 'hotdesk': return nap + 'on the hot desk'
+      case 'window': return 'under the window'
+      default: return nap + 'on the rug'
+    }
+  }
+  switch (pet.doing) {
+    case 'home': return 'on the rug by the table'
+    case 'kasey': return 'out with ' + nameOf('kasey')
+    case 'visitor': return 'greeting a visitor'
+    case 'crew': return 'meeting ' + nameOf(pet.with)
+    default: return 'trotting home'
+  }
+}
+function showPets() {
+  for (const entry of petButtons) {
+    const words = petWords(entry.who, scene.roam[entry.who])
+    if (words === entry.words) continue
+    entry.words = words
+    entry.status.textContent = words
+    entry.button.setAttribute('aria-label', 'Pet ' + petNames[entry.who] + ', ' + words)
+  }
+}
+
 // Optional art, back to front: [{ z, draw }]. Each piece appears only when its tile is there.
 function decorThings() {
   const list = []
   for (const [name, { x, y }] of Object.entries(layout.optional)) {
     const size = assets?.tiles.frames[name] && tileSize(name)
     if (!size) continue
+    // Oreo's place is bare while he is out and about.
+    if (name === 'dog' && scene && !scene.roam.dog.home) continue
     list.push({ z: y + size[1], draw: () => {
-      // The dog wags its tail a pixel and lifts its head (whimsy).
+      // The dog wags its tail a pixel and lifts its head (whimsy); petted in a still room, the head alone.
       const pet = name === 'dog' && scene?.pets.dog
-      if (pet) tilePose(name, x, y, { move: pet.wag && layout.optional.dog.tail.concat(0, -1), tall: pet.up && layout.optional.dog.seam })
-      else tile(name, x, y)
+      if (pet) {
+        const up = pet.up || scene.roam.dog.happy
+        tilePose(name, x, y, { move: pet.wag && layout.optional.dog.tail.concat(0, -1), tall: up && layout.optional.dog.seam })
+        // Panting while he is petted: his tongue out, further on every other beat of the wag.
+        if (scene.roam.dog.happy) brush(ctx, x, y)('#e26071', ...layout.optional.dog.tongue, 1, pet.wag ? 2 : 1)
+      } else tile(name, x, y)
       if (name === 'bonsai' || name === 'tea_set') {
         // Adjacent stands form one table when both items are present.
         const top = y + size[1]
@@ -1100,13 +1444,31 @@ function render() {
 
   const board = boardPlace()
   hits = [{ x: board.x, y: board.y, w: board.w, h: board.h, key: 'board' }]
+  petHits = []
   const things = decorThings()   // furniture, decor and people, drawn back to front
   const names = []               // [text, x, y, key]
   const overlay = []             // bubbles, badges and marks, drawn over the evening light
   for (const [x, y] of layout.plants) things.push({ z: y, draw: () => plant(x, y) })
   for (const [x, y] of layout.lamps) things.push({ z: y, draw: () => lamp(x, y, false, night || twilight) })
-  things.push({ z: layout.cat.y + 11, draw: () =>
-    drawSprite('cat', 'cat', 'idle', Number(catBlink(scene.t, still, calm)), 'left', layout.cat.x, layout.cat.y) })
+  // Khione in her bed, or the bed alone and her wherever she has got to. Oreo likewise: on the
+  // rug he is the `dog` tile (drawn with the decor), or his sheet where there is no such tile.
+  const { cat: khione, dog: oreo } = scene.roam
+  hover = null
+  const roamer = (who, pet, place) => {
+    if (!place) things.push({ z: pet.z, draw: () => drawPet(who, pet.pose, pet.frame, pet.dir, pet.ax - 12, pet.ay - 19) })
+    const [x, y, w, h] = place || [pet.ax - 12, pet.ay - 19, 24, 20]
+    petHits.push({ x, y, w, h, pet: who })
+    if (!hover && pointer && pointer[0] >= x && pointer[0] < x + w && pointer[1] >= y && pointer[1] < y + h) hover = who
+    // A name tag while the mouse is on it or it is being petted: under its feet, as a
+    // visitor's is, which leaves the air above it to the hearts and the z's.
+    if (hover === who || pet.happy) names.push([petNames[who], place ? x + w / 2 : pet.ax, place ? y + h + 3 : pet.ay + 4, 'pet'])
+  }
+  things.push({ z: layout.cat.y + 11, draw: () => khione.home
+    ? drawSprite('cat', 'cat', 'idle', Number(catBlink(scene.t, still, calm) || khione.blink), 'left', layout.cat.x, layout.cat.y)
+    : emptyBed(layout.cat.x, layout.cat.y) })
+  roamer('cat', khione, khione.home && [layout.cat.x - 2, layout.cat.y - 3, 23, 14])
+  const rugDog = layout.optional.dog
+  roamer('dog', oreo, oreo.home && tileSize('dog') && [rugDog.x, rugDog.y, 24, 18])
 
   // The far half of the table goes behind Kasey; the near rim and the closed flap in front of him.
   things.push({ z: table.y + 26, draw: () =>
@@ -1212,6 +1574,7 @@ function render() {
     drawSprite('paper', 'kasey', 'idle', 0, 'down', Math.round(flying.x), Math.round(flying.y))
   }
   for (const draw of overlay) draw()
+  showPets()
 }
 
 // Forward only the sounds emitted by this animation step.
@@ -1268,6 +1631,12 @@ function playDemo() {
     setTimeout(() => {
       demoHistory = frame.history
       receive(frame.snapshot)
+      // What the script asks of the room itself (Khione's stroll) rides along with the frame:
+      // effects no server sends, played like the snapshot's own.
+      if (Array.isArray(frame.cues) && frame.cues.length) {
+        queued.push(...frame.cues)
+        tick()
+      }
     }, frame.at)
   }
   setTimeout(playDemo, demo.duration)
@@ -1284,21 +1653,54 @@ async function loadHistory(key) {
 }
 
 function hitAt(event) {
-  const x = event.offsetX * W / canvas.clientWidth, y = event.offsetY * H / canvas.clientHeight
-  for (let i = hits.length - 1; i >= 0; i--) {
-    const hit = hits[i]
-    if (x >= hit.x && x < hit.x + hit.w && y >= hit.y && y < hit.y + hit.h) return hit
-  }
-  return null
+  return hitTest(event.offsetX * W / canvas.clientWidth, event.offsetY * H / canvas.clientHeight, canvas.clientWidth)
+}
+
+// Petting: a click or a tap on a pet, or its button in the panel. The model does the rest
+// (`{ t: 'pet' }` in anim.js): hearts and a slow blink, or a hard wag and panting, for PET_MS.
+function stroke(who) {
+  tick()                              // bring the scene up to now, so the petting starts now
+  queued.push({ t: 'pet', who })
+  tick()
+  // With reduced motion nothing redraws by itself: come back when the moment is over.
+  if (motion.matches) setTimeout(tick, PET_MS + 300)
 }
 canvas.addEventListener('click', event => {
   const hit = hitAt(event)
-  if (hit?.key === 'board') panel.showBoard()
+  if (hit?.pet) stroke(hit.pet)
+  else if (hit?.key === 'board') panel.showBoard()
   else if (hit) panel.select(hit.key)
 })
 canvas.addEventListener('mousemove', event => {
   canvas.style.cursor = hitAt(event) ? 'pointer' : ''
 })
+// The pet under the mouse shows its name. A finger does not hover: a tap pets, and the name
+// shows while it does.
+function point(event) {
+  pointer = event?.pointerType === 'mouse'
+    ? [event.offsetX * W / canvas.clientWidth, event.offsetY * H / canvas.clientHeight] : null
+  const under = pointer ? petAt(pointer[0], pointer[1], 0)?.pet ?? null : null
+  if (under !== hover && scene) render()
+}
+canvas.addEventListener('pointermove', point)
+canvas.addEventListener('pointerleave', () => point(null))
+
+// The panel's two buttons do the same for the keyboard, and say where each pet has got to.
+for (const who of ['cat', 'dog']) {
+  const button = document.querySelector('#pet-' + who)
+  if (!button) continue
+  const icon = button.querySelector('canvas'), status = button.querySelector('small')
+  const c = icon.getContext('2d')
+  c.scale(2, 2)
+  petButtons.push({ who, button, status, c, words: '' })
+  button.addEventListener('click', () => stroke(who))
+}
+function drawPetIcons() {
+  for (const { who, c } of petButtons) {
+    c.clearRect(0, 0, 24, 20)
+    drawPet(who, 'sit', 0, 'down', 0, 0, c)
+  }
+}
 
 try {
   const response = await fetch('/api/roster')
@@ -1320,6 +1722,7 @@ panel = createPanel({
   onSelect: () => { if (scene) render() }
 })
 
+drawPetIcons()
 tick()
 if (demoMode) {
   online('Demo', true)

@@ -37,7 +37,7 @@ function play(snap, from, until, { reduced = false, assets, calm = false, effect
 // Everything whimsy adds to a scene, so that what is left can be compared.
 function plain(scene) {
   const copy = JSON.parse(JSON.stringify(scene))
-  for (const key of ['particles', 'pets', 'greet', 'parents']) delete copy[key]
+  for (const key of ['particles', 'pets', 'greet', 'parents', 'roam']) delete copy[key]
   for (const who of [copy.kasey, ...Object.values(copy.actors), ...copy.visitors, ...Object.values(copy.crew)]) {
     for (const key of ['gag', 'tweak', 'thought', 'phase', 'idleSince', 'was', 'back', 'tool', 'ahaAt', 'tooling']) delete who[key]
   }

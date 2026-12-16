@@ -4,12 +4,17 @@
 
   const ids = ['kasey', 'builder', 'writer', 'researcher', 'deep-researcher', 'artist', 'composer', 'codex', 'visitor']
   const poses = ['walk_down', 'walk_up', 'walk_left', 'walk_right', 'idle', 'sit', 'celebrate']
+  // The two pets' sheets, both optional: four frames a row, in this order from the top.
+  const petIds = ['khione', 'oreo']
+  const petPoses = ['walk_down', 'walk_up', 'walk_left', 'walk_right', 'sit', 'sleep']
+  const petCell = [24, 20], petFrames = 4
   // Logical footprints, including transparent padding. `table` is no longer drawn.
   const catSize = [23, 14]
   const tiles = {
     floor: [16, 16], wall: [16, 48], window_day: [46, 35], window_night: [46, 35],
     desk: [60, 24], chair: [16, 16], table: [88, 24], corkboard: [76, 33], chalkboard: [88, 34],
     rug: [192, 92], plant: [19, 27], lamp_on: [13, 18], lamp_off: [13, 18], cat: catSize, cat_blink: catSize,
+    cat_bed: catSize,
     door: [28, 42], prop_monitor: [17, 15], prop_typewriter: [17, 16], prop_books: [17, 13],
     prop_candle_globe: [48, 17], prop_easel: [17, 24], prop_keyboard: [18, 10], prop_terminal: [17, 15],
     meeting_table: [144, 72], meeting_gate: [24, 26],
@@ -27,9 +32,9 @@
   }
 
   function validate(raw, { inspectImage } = {}) {
-    const errors = [], characters = {}, audio = {}, palette = [], frames = {}, outdated = []
+    const errors = [], characters = {}, pets = {}, audio = {}, palette = [], frames = {}, outdated = []
     const scale = raw?.scale === undefined ? 1 : raw.scale
-    const result = { scale: 1, errors, characters, audio, palette, outdated, tiles: { frames } }
+    const result = { scale: 1, errors, characters, pets, audio, palette, outdated, tiles: { frames } }
     if (!record(raw) || raw.version !== 1 || ![1, 2].includes(scale) || raw.tile !== 16 * scale) {
       errors.push('Expected manifest version 1, scale 1 or 2 and tile 16 × scale')
       return result
@@ -89,6 +94,39 @@
         characters[id] = { image: sheet.image, animations }
       }
     }
+    // A pet's sheet is all or nothing: six rows of four cells, each where its row and column
+    // say. A sheet that is declared but not there yet is no error (`optional`): the pet is drawn
+    // in code until it arrives.
+    const [petWidth, petHeight] = [petCell[0] * scale, petCell[1] * scale]
+    for (const [id, sheet] of entries(raw.pets, 'pets', petIds)) {
+      const before = errors.length
+      const validImage = validPath(sheet?.image)
+      if (!validImage) errors.push(id + ' invalid image path')
+      const inspect = validImage && inspectImage ? inspectImage(sheet.image, { optional: true, pet: id,
+        width: petWidth * petFrames, height: petHeight * petPoses.length }) : null
+      if (sheet?.frameWidth !== petWidth || sheet?.frameHeight !== petHeight) {
+        errors.push(id + ' expected ' + petWidth + 'x' + petHeight + ' frame size')
+      }
+      const animations = {}
+      entries(sheet?.animations, id + '.animations', petPoses)
+      petPoses.forEach((name, row) => {
+        const list = sheet?.animations?.[name]
+        if (!Array.isArray(list) || list.length !== petFrames) {
+          errors.push(id + '.' + name + ' expected ' + petFrames + ' frames')
+          return
+        }
+        animations[name] = list.map((value, i) => {
+          const label = id + '.' + name + '[' + i + ']'
+          const cell = rect(value, label, petWidth, petHeight)
+          if (cell && (cell[0] !== i * petWidth || cell[1] !== row * petHeight)) {
+            errors.push(label + ' expected at ' + i * petWidth + ',' + row * petHeight)
+          }
+          inspect?.(label, cell)
+          return cell
+        })
+      })
+      if (errors.length === before) pets[id] = { image: sheet.image, animations }
+    }
     if (raw.tiles !== undefined) {
       if (!validPath(raw.tiles?.image)) errors.push('Invalid tiles image path')
       else result.tiles.image = raw.tiles.image
@@ -118,7 +156,8 @@
 
   function lookup(assets, images, kind, id, pose, frame, direction) {
     if (!assets) return null
-    const sheet = kind === 'tile' ? assets.tiles : assets.characters[kind === 'helper' ? 'visitor' : id]
+    const sheet = kind === 'tile' ? assets.tiles : kind === 'pet' ? assets.pets?.[id]
+      : assets.characters[kind === 'helper' ? 'visitor' : id]
     const image = images.get(sheet?.image)
     if (!image) return null
     const name = pose === 'walk' ? 'walk_' + direction : pose
@@ -140,7 +179,8 @@
     }
     if (assets.errors.length) console.info('Some asset entries are invalid, using fallbacks')
     onManifest(assets)
-    const paths = new Set([assets.tiles.image, ...Object.values(assets.characters).map(sheet => sheet.image)])
+    const paths = new Set([assets.tiles.image, ...Object.values(assets.characters).map(sheet => sheet.image),
+                           ...Object.values(assets.pets).map(sheet => sheet.image)])
     for (const path of paths) {
       if (!path) continue
       const image = new Image()
@@ -150,7 +190,7 @@
     }
   }
 
-  const api = { validate, lookup, inside, load }
+  const api = { validate, lookup, inside, load, petIds, petPoses }
   if (typeof module === 'object' && module.exports) module.exports = api
   else root.CrewAssets = api
 })(globalThis)

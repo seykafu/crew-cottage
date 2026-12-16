@@ -14,7 +14,8 @@
   const DURATION_MS = 64000
 
   // base: the wall-clock time of the first frame. Returns { frames, duration }, where each
-  // frame is { at: ms after base, snapshot, history: { actor: entries } }.
+  // frame is { at: ms after base, snapshot, history: { actor: entries }, cues }. `cues` are
+  // effects for the room alone, which no server sends: the page plays them with the frame.
   function build(base) {
     const frames = []
     const sessions = [], runs = [], log = [], effects = []
@@ -155,12 +156,12 @@
       }
     }
 
-    function at(seconds, change) {
+    function at(seconds, change, cues = []) {
       now = base + seconds * 1000
       eventCount++
       change()
       // Each frame is its own copy, so a player cannot see later changes early.
-      frames.push(JSON.parse(JSON.stringify({ at: seconds * 1000, snapshot: snapshot(), history })))
+      frames.push(JSON.parse(JSON.stringify({ at: seconds * 1000, snapshot: snapshot(), history, cues })))
     }
 
     // Everyone starts at the meeting table. The script then shows, in order: a handoff across
@@ -172,6 +173,12 @@
     // between two tools (the writer at 10 s, the researcher at 36 s) and waiting on a run handed
     // on to someone else (the researcher from 27 s, while the deep researcher reads for it).
     // Whoever stays at the table meanwhile plays the idle gags that fall in the loop.
+    //
+    // The pets have their part. Oreo follows Kasey out through the gate to the researcher's desk
+    // at 12 s and home again (that needs no cue: he goes whenever Kasey does). Khione keeps her
+    // own hours, a stroll every five minutes or so, which a loop of one minute would never show:
+    // so at 24 s the script sends her out, and she settles on the desk of whoever has worked
+    // longest (the researcher), naps there and is back in her bed before the loop ends.
     let writer, first, second, deep, astra, sol, temp
     at(0, () => prompt('s1', 'crew-cottage'))
     at(2, () => { session('s1').tool = { name: 'Read', short: 'Read', detail: 'DESIGN.md' } })
@@ -194,7 +201,7 @@
     at(22, () => finish(writer, true,
       'README updated.\n\n- Added a "Run it" section with the port and the demo link\n' +
       '- Documented `npm run hooks` and `npm run unhooks`\n- Linked docs/DESIGN.md\n\nNothing else changed.'))
-    at(24, () => prompt('s2', 'garden-notes'))
+    at(24, () => prompt('s2', 'garden-notes'), [{ t: 'stroll', who: 'cat', stay: 20000 }])
     at(25, () => { sol = handoff('codex', 'Sol', 'fixture-redactor', 's2') })
     // The researcher passes some reading on and waits for it, with no tool of its own in flight.
     at(27, () => {

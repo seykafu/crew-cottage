@@ -98,10 +98,16 @@
       umbrella_stand: { x: 311, y: 44, base: [[19, 3]] },
       // `tail` and `seam` are measured from the first dog art: the tail as [x, y, w, h] from
       // the frame's top left, and the row above which the dog lifts its head.
-      dog: { x: 106, y: 190, base: [[7, 12]], tail: [1, 12, 6, 5], seam: 9 }
+      dog: { x: 106, y: 190, base: [[7, 12]], tail: [1, 12, 6, 5], seam: 9, tongue: [15, 11] }
     },
     // Tiles under the plants, the lamps and the cat bed.
-    decor: [[0, 3], [24, 3], [0, 7], [24, 15], [0, 16], [0, 9], [24, 9], [17, 15], [23, 7], [24, 7]]
+    decor: [[0, 3], [24, 3], [0, 7], [24, 15], [0, 16], [0, 9], [24, 9], [17, 15], [23, 7], [24, 7]],
+    // Where the pets live and where Khione likes to go (see "Pets on the move"). `home` is the
+    // tile each sets out from; a window spot is the floor under it, beside the desk named.
+    pets: {
+      cat: { home: [23, 7], rug: [17, 12], windows: [{ tile: [2, 3], desk: 'builder' }, { tile: [21, 3], desk: 'researcher' }] },
+      dog: { home: [7, 12] }
+    }
   }
 
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
@@ -212,6 +218,10 @@
   // Of the shortest ways it takes long straight stretches, not a staircase of turns.
   const steps = [[0, -1], [-1, 0], [1, 0], [0, 1]]
   function findPath(from, to, assets) {
+    return route(from, to, (c, r) => isBlocked(c, r, assets)) || [from.slice(), to.slice()]
+  }
+  // The same for any rule `shut(c, r)` about which tiles are closed. null when there is no way.
+  function route(from, to, shut) {
     const start = from.join()
     if (start === to.join()) return [from.slice()]
     // Distance to the goal from every tile that can be walked on the way.
@@ -222,12 +232,12 @@
       for (const [dc, dr] of steps) {
         const next = [c + dc, r + dr], key = next.join()
         if (far.has(key) || !onFloor(next[0], next[1])) continue
-        if (key !== start && isBlocked(...next, assets)) continue
+        if (key !== start && shut(next[0], next[1])) continue
         far.set(key, far.get(queue[head].join()) + 1)
         queue.push(next)
       }
     }
-    if (!far.has(start)) return [from.slice(), to.slice()]
+    if (!far.has(start)) return null
     // How many tiles in a row lead closer to the goal in this direction.
     const stretch = ([c, r], [dc, dr]) => {
       let n = 0
@@ -416,7 +426,31 @@
       parents: {},              // run ID -> the crew member who handed that run on and waits for it
       greet: null,              // { a, b, t0, until }: two neighbours waving as one comes back
       pets: { cat: { ear: false, tall: false }, dog: { wag: false, up: false, until: 0 } },
-      particles: []             // [{ kind, x, y, v, who }], never more than MAX_PARTICLES
+      particles: [],            // [{ kind, x, y, v, who }], never more than MAX_PARTICLES
+      roam: newRoam()           // where the cat and the dog are and what they are up to (see "Pets on the move")
+    }
+  }
+
+  // Both pets at home. The first block of each is a walker like any person's (`x`, `y` is the
+  // corner of the floor tile under it); the last is what the renderer draws, worked out anew
+  // every step: `ax`, `ay` the middle of the feet in whole pixels, `z` the depth.
+  function newRoam() {
+    const pet = (who, more) => {
+      const [c, r] = layout.pets[who].home
+      return Object.assign({
+        x: c * TILE, y: r * TILE, dir: 'down', path: null, i: 0, p: 0,
+        mode: 'home', since: 0, petAt: null
+      }, more, {
+        home: true, pose: 'sit', frame: 0, ax: c * TILE + 8, ay: r * TILE + 12, z: r * TILE + 12, happy: false, doing: 'home'
+      })
+    }
+    return {
+      // mode: 'home', 'walk', 'up' on to a desk, 'stay', 'down' again. `trip` is the outing she
+      // is on, `spot` where she is or is bound for, `done` the last five-minute cycle dealt with.
+      cat: pet('cat', { trip: null, spot: null, until: 0, done: -1, cue: null, cues: 0, blink: false, asleep: false, on: null }),
+      // mode: 'home', 'follow' (`lead`: 'kasey', 'visitor:<run>' or 'crew:<key>'), 'greet', 'back'.
+      dog: pet('dog', { lead: null, trail: [], heel: false, trot: false, sitAt: null, until: null, out: 0, freeAt: 0, n: 0, seen: {}, with: null }),
+      since: {}                 // actor key -> scene time since which it has sat working
     }
   }
 
@@ -562,6 +596,15 @@
         break
       case 'footstep':
         sound(scene, 'footstep')
+        break
+      // The two below never come from the server: the page makes them itself.
+      case 'pet':               // a click, a tap or the panel's button: { t: 'pet', who: 'cat' | 'dog' }
+        if (effect.who === 'cat' || effect.who === 'dog') scene.roam[effect.who].petAt = scene.t
+        break
+      case 'stroll':            // the demo sends Khione out: { t: 'stroll', who: 'cat', stay? }
+        if (effect.who === 'cat' && !reduced) {
+          scene.roam.cat.cue = { stay: Number.isFinite(effect.stay) ? Math.max(5000, Math.min(60000, effect.stay)) : CUE_STAY_MS }
+        }
         break
     }
   }
@@ -1358,6 +1401,511 @@
     }
   }
 
+  // ---- Pets on the move ----
+  //
+  // Khione (the cat) and Oreo (the dog) leave their places now and then. WHEN Khione sets out
+  // is a matter of the scene time alone (`catTripAt`); WHERE she goes is settled from the scene
+  // as she leaves (`catPick`). Oreo goes when Kasey does, and now and then to meet someone.
+  // Everything lives in `scene.roam`; the renderer draws `home`, `pose`, `frame`, `dir`, `ax`,
+  // `ay` and `z` of each pet and decides nothing.
+  //
+  // Pets get out of people's way, never the other way round: nothing here changes a person's
+  // path. A pet walks only on open floor (`petBlocked`) and settles only where no one stands and
+  // no word is drawn (`petMayRest`, `restOk`). With reduced motion or in a calm room both stay
+  // at home, as still as they were before any of this.
+
+  const PET_MS = 1800           // how long a pet makes of being petted
+  const PET_FEET = 12           // a pet's feet, below the top of the floor tile under them
+  const CAT_SPEED = 40          // px per second: an amble
+  const DOG_SPEED = 80, DOG_RUN = 104
+  const CAT_CYCLE_MS = 300000   // Khione goes out once in every five minutes ...
+  const CAT_FIRST_MS = 120000   // ... two minutes into them, give or take (see `catTrip`) ...
+  const CAT_AWAY_MS = 125000    // ... and turns for home this long after leaving, at the latest
+  const CAT_GRACE_MS = 5000     // a start missed by more than this (a sleeping tab) is let go
+  const CAT_LAST_MS = 25000     // no new stop with less than this left
+  const CAT_SETTLE_MS = 5000    // she sits this long before curling up ...
+  const CAT_WAKE_MS = 2400      // ... and is awake again this long before she moves on
+  const HOP_MS = 450            // up on to a desk, or down from it
+  const CUE_STAY_MS = 20000
+  const DOG_REST_MS = 45000     // Oreo lies at least this long between two outings
+  const DOG_OUT_MS = 40000      // the longest he is out to meet someone
+  const GREET_MS = 2600
+  const TRAIL = 8               // how many of its leader's last tiles the dog remembers
+
+  const petHomes = { cat: layout.pets.cat.home, dog: layout.pets.dog.home }
+  // Shut to pets though people use them: the hole in the table, its gate, and the door.
+  const petWalls = new Set([layout.table.home, layout.table.gateTile, layout.door].map(tile => tile.join()))
+  // A pet walks where people do, less those, and each may lie on its own place. `who`: 'cat' or 'dog'.
+  function petBlocked(who, c, r, assets) {
+    const key = c + ',' + r
+    if (key === petHomes.cat.join()) return who !== 'cat'
+    if (key === petHomes.dog.join()) return who !== 'dog'
+    return isBlocked(c, r, assets) || petWalls.has(key)
+  }
+
+  // Where a pet may never settle, though it may walk through: where someone stands (at the
+  // table, at the gate, at a desk, beside the hot desk, in the door), under a desk's name plate
+  // and the lines below it, and on the other pet's place.
+  const noRest = new Set()
+  {
+    const table = layout.table
+    const never = tile => noRest.add(tile.join())
+    for (const tile of [table.home, table.gateTile, table.exit, layout.door, [layout.door[0], layout.door[1] + 1],
+                        layout.hotdeskStand, petHomes.cat, petHomes.dog]) never(tile)
+    for (const side of Object.values(table.sides)) never(side.tile)
+    for (const tile of table.waiting.concat(layout.hotdesk)) never(tile)
+    for (const [id, station] of Object.entries(layout.stations)) {
+      const [c, r] = station.seat
+      if (id !== 'visitor') never(standTile(id))
+      // The hot desk's plate, its "+N" and the names under the visitors standing beside it are wider.
+      const reach = id === 'visitor' ? 5 : 2
+      for (let dc = -reach; dc <= reach; dc++) for (const dr of [0, 1]) noRest.add((c + dc) + ',' + (r + dr))
+    }
+  }
+  const petMayRest = (c, r) => !noRest.has(c + ',' + r)
+  // The floor a speech bubble hangs over while its desk is in use: tile -> the desks it belongs to.
+  const bubbleZones = new Map()
+  for (const [id, station] of Object.entries(layout.stations)) {
+    const [c, r] = station.desk
+    for (let dc = -2; dc <= 2; dc++) {
+      const key = (c + dc) + ',' + (r - 1)
+      bubbleZones.set(key, (bubbleZones.get(key) || []).concat(id))
+    }
+  }
+  // Is somebody at this desk, on the way to it or about to be sent there?
+  function deskLive(scene, demand, id) {
+    if (id === 'visitor') return scene.visitors.length > 0
+    if (!own(demand, id)) return false
+    return demand[id].shown !== 'idle' || scene.crew[id].at !== 'table' || Boolean(scene.pending[id])
+  }
+  // May a pet settle on this tile just now? Not under a bubble, nor beside a visitor's name.
+  function restOk(scene, demand, c, r) {
+    if (!petMayRest(c, r)) return false
+    for (const id of bubbleZones.get(c + ',' + r) || []) if (deskLive(scene, demand, id)) return false
+    for (const visitor of scene.visitors) {
+      const [vc, vr] = tileOf(visitor)
+      // Its name is written under its feet; standing at the hot desk, its bubble is two rows up.
+      if (vr === r && Math.abs(vc - c) <= 1) return false
+      if (visitor.mode === 'stay' && vr - 2 === r && Math.abs(vc - c) <= 2) return false
+    }
+    return true
+  }
+
+  const finders = {
+    cat: assets => (c, r) => petBlocked('cat', c, r, assets),
+    dog: assets => (c, r) => petBlocked('dog', c, r, assets)
+  }
+  const petPath = (who, from, to, assets) => route(from, to, finders[who](assets))
+  const endOf = walker => walker.path ? walker.path[walker.path.length - 1] : tileOf(walker)
+  // The tile a walker is on, or is stepping on to.
+  const nextOf = walker => walker.path && walker.p > 0 && walker.i < walker.path.length - 1 ? walker.path[walker.i + 1] : tileOf(walker)
+
+  // Sends a pet to a tile, turning it round mid-step if need be (as `redirect` does a person).
+  // false, with nothing changed, when there is no way there.
+  function petGo(pet, who, to, assets) {
+    const stepping = pet.path && pet.i < pet.path.length - 1 && pet.p > 0
+    const from = stepping ? pet.path[pet.i] : tileOf(pet)
+    const rest = petPath(who, from, to, assets)
+    if (!rest) return false
+    if (stepping) {
+      const next = pet.path[pet.i + 1]
+      if (rest.length > 1 && same(rest[1], next)) pet.path = rest
+      else {
+        pet.path = [next.slice()].concat(rest)
+        pet.p = TILE - pet.p
+      }
+    } else {
+      pet.path = rest
+      pet.p = 0
+    }
+    pet.i = 0
+    return true
+  }
+
+  // The nearest tile to `from` a pet may settle on, not one of `avoid`, at most four steps off.
+  function restNear(scene, demand, who, from, avoid, assets) {
+    const shut = finders[who](assets)
+    const seen = new Set([from.join()])
+    const queue = [[from[0], from[1], 0]]
+    for (let head = 0; head < queue.length; head++) {
+      const [c, r, far] = queue[head]
+      if (restOk(scene, demand, c, r) && !avoid.some(tile => tile[0] === c && tile[1] === r)) return [c, r]
+      if (far === 4) continue
+      for (const [dc, dr] of steps) {
+        const key = (c + dc) + ',' + (r + dr)
+        if (seen.has(key) || !onFloor(c + dc, r + dr) || shut(c + dc, r + dr)) continue
+        seen.add(key)
+        queue.push([c + dc, r + dr, far + 1])
+      }
+    }
+    return null
+  }
+
+  // Khione's outing in five-minute cycle `k`, from the cycle's number alone: when she sets out,
+  // how many places she stops at (one, or two in every third or so), how long she stays at each
+  // and when she turns for home whatever she is doing.
+  function catTrip(k) {
+    const seed = seeds.cat
+    const start = k * CAT_CYCLE_MS + CAT_FIRST_MS + mix(seed, k, 11) % 51 * 1000
+    const stops = mix(seed, k, 12) % 3 === 0 ? 2 : 1
+    const stay = stops === 2 ? [45000 + mix(seed, k, 13) % 11 * 1000, 45000 + mix(seed, k, 14) % 11 * 1000]
+                             : [70000 + mix(seed, k, 13) % 31 * 1000]
+    return { k, start, stops, stay, home: start + CAT_AWAY_MS }
+  }
+  // The outing of the cycle scene time `t` falls in (it may be over, or not begun), or null.
+  const catTripAt = t => Number.isFinite(t) && t >= 0 ? catTrip(Math.floor(t / CAT_CYCLE_MS)) : null
+
+  // Who has sat working longest: by the start of their oldest open run when the snapshot gives
+  // one, else by how long the scene has seen them at it. null when nobody is.
+  function longestWorking(scene, demand, snap) {
+    let best = null, most = -Infinity
+    for (const key of Object.keys(demand)) {
+      const actor = scene.actors[key]
+      if (!actor || actor.pose !== 'sit' || !own(scene.roam.since, key)) continue
+      let first = Infinity
+      for (const run of arr(demand[key].a.runs)) if (run && Number.isFinite(run.startedAt)) first = Math.min(first, run.startedAt)
+      const age = Number.isFinite(first) && Number.isFinite(snap.now) ? snap.now - first : scene.t - scene.roam.since[key]
+      if (age > most) {
+        most = age
+        best = key
+      }
+    }
+    return best
+  }
+
+  // On a desk she lies at its left end, clear of whoever sits there and of the count beside them.
+  function perchOf(key) {
+    const [c, r] = layout.stations[key].desk
+    return { tile: [c - 2, r], x: c * TILE - 13, y: r * TILE + 12, z: r * TILE + 24.5 }
+  }
+  const catSpots = {
+    desk: key => ({ kind: 'desk', key, tile: perchOf(key).tile, perch: true, nap: true }),
+    hotdesk: () => ({ kind: 'hotdesk', key: 'visitor', tile: perchOf('visitor').tile, perch: true, nap: true }),
+    rug: () => ({ kind: 'rug', key: null, tile: layout.pets.cat.rug.slice(), perch: false, nap: true }),
+    window: i => ({ kind: 'window', key: layout.pets.cat.windows[i].desk, tile: layout.pets.cat.windows[i].tile.slice(), perch: false, nap: false }),
+    bed: () => ({ kind: 'bed', key: null, tile: petHomes.cat.slice(), perch: false, nap: false })
+  }
+  // Is the place she is at, or bound for, still hers to have? A desk always is. The floor under
+  // a window is until its desk is used (the bubble hangs there); the hot desk until a visitor comes.
+  function spotOk(scene, demand, spot) {
+    if (spot.kind === 'desk' || spot.kind === 'bed') return true
+    if (spot.kind === 'hotdesk') return !scene.visitors.length
+    return restOk(scene, demand, spot.tile[0], spot.tile[1])
+  }
+
+  // Where Khione goes next, by preference: the desk of whoever has worked longest (two times in
+  // three at once, else as her second stop), then under a window, on the rug by the table or on
+  // the hot desk. Never the same kind of place twice in one outing. null: nowhere, so home.
+  function catPick(scene, demand, snap, assets) {
+    const cat = scene.roam.cat, trip = cat.trip
+    const roll = mix(seeds.cat, trip.k, 20 + trip.n)
+    const from = tileOf(cat)
+    const fits = spot => !trip.was.includes(spot.kind) && spotOk(scene, demand, spot) && Boolean(petPath('cat', from, spot.tile, assets))
+    const worker = longestWorking(scene, demand, snap)
+    const desk = worker && fits(catSpots.desk(worker)) ? catSpots.desk(worker) : null
+    if (desk && (trip.desk || trip.n > 0 || roll % 3 < 2)) return desk
+    const side = (roll >>> 16) % 2
+    const windows = [catSpots.window(side), catSpots.window(1 - side)]
+    const pull = (roll >>> 8) % 9
+    const order = pull < 4 ? windows.concat(catSpots.rug(), catSpots.hotdesk())
+      : pull < 7 ? [catSpots.rug()].concat(windows, catSpots.hotdesk())
+      : [catSpots.hotdesk(), catSpots.rug()].concat(windows)
+    return order.find(fits) || desk
+  }
+
+  // On from where she is: to the next stop if the outing has one left, else home to bed.
+  function catLeave(scene, demand, snap, assets) {
+    const cat = scene.roam.cat, trip = cat.trip
+    let spot = trip.n < trip.stops && scene.t + CAT_LAST_MS < trip.home ? catPick(scene, demand, snap, assets) : null
+    if (spot) {
+      trip.n++
+      trip.was.push(spot.kind)
+    } else spot = catSpots.bed()
+    cat.spot = spot
+    cat.mode = 'walk'
+    cat.since = scene.t
+    if (!petGo(cat, 'cat', spot.tile, assets)) place(cat, spot.tile)
+  }
+
+  function catHome(cat, t) {
+    place(cat, petHomes.cat)
+    cat.mode = 'home'
+    cat.since = t
+    cat.trip = null
+    cat.spot = null
+    cat.dir = 'down'
+  }
+
+  const petted = (pet, t) => pet.petAt != null && t - pet.petAt >= 0 && t - pet.petAt < PET_MS
+
+  function stepCat(scene, demand, snap, dt, assets) {
+    const cat = scene.roam.cat, t = scene.t
+    const plan = catTripAt(t)
+    const due = Boolean(plan) && cat.done !== plan.k && t >= plan.start
+    if (cat.mode === 'home' && (cat.cue || (due && t < plan.start + CAT_GRACE_MS))) {
+      // A cue (the demo's) is an outing of its own: one stop, the desk if anyone is working.
+      cat.trip = cat.cue ? { k: -++cat.cues, n: 0, stops: 1, stay: [cat.cue.stay], home: t + cat.cue.stay + 30000, was: [], desk: true }
+                         : { k: plan.k, n: 0, stops: plan.stops, stay: plan.stay.slice(), home: plan.home, was: [], desk: false }
+      catLeave(scene, demand, snap, assets)
+      if (cat.spot.kind === 'bed') catHome(cat, cat.since)      // nowhere to go: she stays in
+    }
+    if (due) cat.done = plan.k
+    cat.cue = null
+    if (cat.mode === 'walk') {
+      if (cat.spot.kind !== 'bed' && (t >= cat.trip.home || !spotOk(scene, demand, cat.spot))) {
+        // Out of time, or the place has been taken: the stop she never reached does not count.
+        cat.trip.n--
+        catLeave(scene, demand, snap, assets)
+      }
+      // She stops to be petted.
+      if (!petted(cat, t) && walk(cat, CAT_SPEED * dt / 1000)) {
+        if (cat.spot.kind === 'bed') catHome(cat, t)
+        else {
+          cat.mode = cat.spot.perch ? 'up' : 'stay'
+          cat.since = t
+          cat.until = Math.min(t + cat.trip.stay[cat.trip.n - 1], cat.trip.home)
+        }
+      }
+    } else if (cat.mode === 'up') {
+      if (t - cat.since >= HOP_MS) {
+        cat.mode = 'stay'
+        cat.since = t
+      }
+    } else if (cat.mode === 'stay') {
+      if (t >= cat.until || !spotOk(scene, demand, cat.spot)) {
+        if (cat.spot.perch) {
+          cat.mode = 'down'
+          cat.since = t
+        } else catLeave(scene, demand, snap, assets)
+      }
+    } else if (cat.mode === 'down' && t - cat.since >= HOP_MS) catLeave(scene, demand, snap, assets)
+  }
+
+  // What the renderer draws of Khione this moment.
+  function poseCat(scene, off) {
+    const cat = scene.roam.cat, t = scene.t
+    const age = t - cat.petAt, happy = petted(cat, t)
+    const into = t - cat.since
+    let ax = Math.round(cat.x) + 8, ay = Math.round(cat.y) + PET_FEET, z = ay
+    let pose = 'sit', frame = 0, asleep = false
+    cat.home = cat.mode === 'home'
+    // A slow blink while she is petted; in a still room, one frame of it.
+    cat.blink = happy && (off || (age >= 200 && age < PET_MS - 300))
+    if (cat.home) frame = cat.blink ? 3 : 0
+    else if (cat.mode === 'walk') {
+      if (happy) frame = 3
+      else {
+        pose = 'walk'
+        frame = Math.floor(t / 130) % 4
+      }
+    } else {
+      const perch = cat.spot.perch ? perchOf(cat.spot.key) : null
+      if (perch) z = perch.z
+      if (cat.mode === 'stay') {
+        if (perch) [ax, ay] = [perch.x, perch.y]
+        const left = cat.until - t
+        asleep = cat.spot.nap && into >= CAT_SETTLE_MS && left > CAT_WAKE_MS - 800
+        if (happy) frame = 3
+        else if (asleep) {
+          pose = 'sleep'
+          // Breathing, then a stretch as she wakes.
+          frame = left > CAT_WAKE_MS ? Math.floor(into / 1400) % 2 : left > CAT_WAKE_MS - 400 ? 2 : 3
+        } else frame = t % 6000 >= 5600 ? 1 : t % 9000 >= 3000 && t % 9000 < 3300 ? 2 : 0
+      } else {
+        // A hop between the floor beside the desk and its top.
+        const u = Math.max(0, Math.min(1, into / HOP_MS)), k = cat.mode === 'up' ? u : 1 - u
+        ax = Math.round(ax + (perch.x - ax) * k)
+        ay = Math.round(ay + (perch.y - ay) * k - 6 * arc(u))
+        pose = 'walk'
+        frame = 1
+        cat.dir = cat.mode === 'up' ? 'right' : 'left'
+      }
+    }
+    const kind = cat.spot ? cat.spot.kind : 'home'
+    Object.assign(cat, { ax, ay, z, pose, frame, happy, asleep,
+                         doing: cat.home ? 'home' : cat.mode === 'walk' ? (kind === 'bed' ? 'back' : 'walk') : kind,
+                         on: !cat.home && cat.mode !== 'walk' && kind === 'desk' ? cat.spot.key : null })
+  }
+
+  // Whom the dog is with: { walker, moving, done }, or null when they have gone.
+  function leaderOf(scene, lead) {
+    if (lead === 'kasey') {
+      const kasey = scene.kasey, at = tileOf(kasey)
+      const out = Boolean(kasey.job) && (kasey.job.phase === 'out' || kasey.job.phase === 'give')
+      // Followed until he steps back in through the gate.
+      return { walker: kasey, moving: Boolean(kasey.path), done: !out && petWalls.has(at.join()) }
+    }
+    const id = lead.slice(lead.indexOf(':') + 1)
+    if (lead.startsWith('visitor:')) {
+      const visitor = findVisitor(scene, id)
+      return visitor ? { walker: visitor, moving: Boolean(visitor.path), done: visitor.mode !== 'enter' } : null
+    }
+    const member = own(scene.crew, id) ? scene.crew[id] : null
+    return member ? { walker: member, moving: Boolean(member.path), done: member.at !== 'toTable' } : null
+  }
+
+  function dogBack(dog, assets) {
+    dog.mode = 'back'
+    dog.lead = null
+    dog.trail = []
+    dog.sitAt = null
+    dog.until = null
+    if (!petGo(dog, 'dog', petHomes.dog, assets)) place(dog, petHomes.dog)
+  }
+
+  function stepDog(scene, demand, dt, assets) {
+    const dog = scene.roam.dog, t = scene.t, kasey = scene.kasey
+    // Each visitor coming in at the door, and each crew member setting off back to the table,
+    // is one chance for an outing. He takes about one in two of the first and one in three of
+    // the second, and none before he has had his rest.
+    const free = dog.mode === 'home' && t >= dog.freeAt
+    const seen = {}
+    let want = null
+    const chance = (name, one) => {
+      seen[name] = true
+      if (own(dog.seen, name)) return
+      dog.n++
+      if (free && !want && mix(seeds.dog, dog.n, 21) % one === 0) want = name
+    }
+    for (const visitor of scene.visitors) if (visitor.mode === 'enter') chance('visitor:' + visitor.runId, 2)
+    for (const key of Object.keys(scene.crew)) if (scene.crew[key].at === 'toTable') chance('crew:' + key, 3)
+    dog.seen = seen
+    // Kasey going out through the gate comes first, even in the middle of another outing.
+    if (kasey.job && kasey.job.phase === 'out' && dog.lead !== 'kasey' && (free || dog.mode !== 'home')) want = 'kasey'
+    if (want) {
+      if (dog.mode === 'home') dog.out = t
+      Object.assign(dog, { mode: 'follow', lead: want, trail: [], heel: want === 'kasey', sitAt: null, until: null, since: t })
+    }
+
+    if (dog.mode === 'follow') {
+      const leader = leaderOf(scene, dog.lead)
+      const late = dog.lead !== 'kasey' && t - dog.out >= DOG_OUT_MS
+      if (!leader || late || (leader.done && dog.lead === 'kasey')) dogBack(dog, assets)
+      else if (leader.done) {
+        // A moment beside whoever he came to meet, if there is somewhere to sit close by.
+        const seat = restNear(scene, demand, 'dog', nextOf(dog), [tileOf(leader.walker)], assets)
+        if (seat && petGo(dog, 'dog', seat, assets)) dog.mode = 'greet'
+        else dogBack(dog, assets)
+      } else {
+        const at = tileOf(leader.walker), mine = tileOf(dog)
+        const last = dog.trail[dog.trail.length - 1]
+        if (!petBlocked('dog', at[0], at[1], assets) && !(last && same(last, at))) {
+          dog.trail.push(at)
+          if (dog.trail.length > TRAIL) dog.trail.shift()
+        }
+        let goal = null
+        if (!leader.moving) {
+          // The leader has stopped: he sits down near by, out of the way they came.
+          if (!dog.sitAt) dog.sitAt = restNear(scene, demand, 'dog', nextOf(dog), dog.trail.concat([at]), assets)
+          goal = dog.sitAt
+        } else {
+          dog.sitAt = null
+          const way = petPath('dog', mine, at, assets)
+          const reach = way ? way.length - 1 : Infinity
+          if (!dog.heel) {
+            // Up to within two tiles of whoever he is meeting ...
+            if (reach <= 2) dog.heel = true
+            else if (way) goal = way[way.length - 3]
+          }
+          if (dog.heel) {
+            // ... then two tiles behind them, once they have gone past: not while the place to
+            // be is further off than they are, which is when they are coming his way.
+            const behind = dog.trail[dog.trail.length - 3]
+            const far = behind ? petPath('dog', mine, behind, assets) : null
+            if (far && far.length - 1 < reach) goal = behind
+          }
+        }
+        if (goal && !same(goal, endOf(dog))) petGo(dog, 'dog', goal, assets)
+        // Between two tiles of a moving leader he is still on the trot, not sitting down.
+        dog.trot = leader.moving && Boolean(goal)
+      }
+    }
+    if (dog.mode !== 'follow') dog.trot = false
+    if (dog.mode === 'greet' && !dog.path) {
+      if (dog.until == null) dog.until = t + GREET_MS
+      else if (t >= dog.until) dogBack(dog, assets)
+    }
+    // He stops to be petted, and runs to catch up.
+    if (dog.path && !petted(dog, t)) {
+      // At his leader's own pace when close behind, faster the further he has to go.
+      const left = dog.path.length - 1 - dog.i
+      walk(dog, (dog.mode !== 'follow' ? DOG_SPEED : left > 2 ? DOG_RUN : left > 1 ? DOG_SPEED : SPEED) * dt / 1000)
+    }
+    if (dog.mode === 'back' && !dog.path) Object.assign(dog, { mode: 'home', since: t, freeAt: t + DOG_REST_MS, dir: 'down' })
+  }
+
+  // What the renderer draws of Oreo this moment.
+  function poseDog(scene, demand, off) {
+    const dog = scene.roam.dog, t = scene.t
+    const age = t - dog.petAt, happy = petted(dog, t)
+    // Petted, he wags hard and pants: the happy frame and the wag, turn about.
+    const pant = off ? 3 : Math.floor(age / 200) % 2 ? 2 : 3
+    const [c, r] = tileOf(dog)
+    let pose = 'sit', frame = 0
+    dog.home = dog.mode === 'home'
+    if (dog.home) {
+      // Lying down, breathing; sitting up when petted.
+      if (happy) frame = pant
+      else {
+        pose = 'sleep'
+        frame = off ? 0 : Math.floor(t / 1400) % 2
+      }
+    } else if (happy) frame = pant
+    else if (dog.path || dog.trot) {
+      pose = 'walk'
+      frame = Math.floor(t / 100) % 4
+    } else if (same([c, r], petHomes.dog) || restOk(scene, demand, c, r)) frame = Math.floor(t / 350) % 2 ? 2 : 0     // sitting, wagging
+    else pose = 'walk'      // on his feet for a moment where he may not sit
+    const kind = dog.lead ? dog.lead.split(':')[0] : null
+    Object.assign(dog, { ax: Math.round(dog.x) + 8, ay: Math.round(dog.y) + PET_FEET, z: Math.round(dog.y) + PET_FEET,
+                         pose, frame, happy, doing: dog.home ? 'home' : kind || 'back',
+                         with: kind === 'crew' ? dog.lead.slice(5) : null })
+  }
+
+  // Both pets, once a step. `off`: reduced motion or a calm room, where they stay at home.
+  function stepPets(scene, demand, snap, dt, off, assets) {
+    const roam = scene.roam, { cat, dog } = roam, t = scene.t
+    if (off) {
+      if (cat.mode !== 'home') catHome(cat, t)
+      if (dog.mode !== 'home') {
+        place(dog, petHomes.dog)
+        Object.assign(dog, { mode: 'home', since: t, lead: null, trail: [], trot: false, sitAt: null, until: null, dir: 'down' })
+      }
+      const plan = catTripAt(t)
+      if (plan && t >= plan.start) cat.done = plan.k
+      cat.cue = null
+      dog.seen = {}
+      roam.since = {}
+    } else {
+      // Since when each crew member has sat working, for `longestWorking`.
+      for (const key of Object.keys(roam.since)) if (!own(demand, key)) delete roam.since[key]
+      for (const key of Object.keys(demand)) {
+        const actor = scene.actors[key]
+        const at = actor.pose === 'sit' && (actor.status === 'working' || actor.status === 'handed')
+        if (!at) delete roam.since[key]
+        else if (!own(roam.since, key)) roam.since[key] = t
+      }
+      stepCat(scene, demand, snap, dt, assets)
+      stepDog(scene, demand, dt, assets)
+    }
+    poseCat(scene, off)
+    poseDog(scene, demand, off)
+  }
+
+  // The motes that go with them: z's over a sleeping cat, hearts over a petted one. The dog's
+  // wagging and panting are frames. Marked `who` 'khione', so nothing mistakes them for a gag.
+  function playRoam(scene) {
+    const { cat } = scene.roam, t = scene.t
+    // At home her head is at the left of the bed; out and about it is over her feet.
+    const hx = cat.home ? layout.cat.x + 3 : cat.ax - 2, hy = cat.home ? layout.cat.y - 6 : cat.ay - 15
+    if (cat.happy) {
+      stream(t - cat.petAt, 450, 900, 2, (j, age) => mote(scene, 'heart', hx + j % 2 * 5, hy - age / 90, age < 250 ? 0 : 1, 'khione'))
+    } else if (cat.asleep && cat.pose === 'sleep') {
+      stream(t - cat.since - CAT_SETTLE_MS, 2600, 1500, null, (j, age) =>
+        mote(scene, 'z', cat.ax + 4 + age / 250 + j % 2, cat.ay - 10 - age / 160, age < 500 ? 0 : 1, 'khione'))
+    }
+  }
+
   const newTweak = () => ({ lift: 0, squash: 0, scan: null, dir: null, pose: null, frame: null })
 
   // Works out everything whimsical for this moment. Runs last, over a scene that is otherwise
@@ -1401,8 +1949,11 @@
     const kaseyFree = !kasey.job && !kasey.queue.length && !kasey.path && atHome(kasey) && !kasey.alert
     if (!kaseyFree) kasey.idleSince = null
     else if (kasey.idleSince == null) kasey.idleSince = t
-    const since = who => who === 'kasey' ? kasey.idleSince : who === 'cat' ? 0
-      : who === 'dog' ? (assets?.tiles?.frames?.dog ? 0 : null) : own(scene.crew, who) ? scene.crew[who].idleSince : null
+    // The pets play theirs at home only, and not when they have only just come back.
+    const { cat: khione, dog: oreo } = scene.roam
+    const dogArt = Boolean(assets?.tiles?.frames?.dog)
+    const since = who => who === 'kasey' ? kasey.idleSince : who === 'cat' ? (khione.home ? khione.since : null)
+      : who === 'dog' ? (dogArt && oreo.home ? oreo.since : null) : own(scene.crew, who) ? scene.crew[who].idleSince : null
 
     // The scheduled gags, less any that would run into a wave.
     let greet = scene.greet
@@ -1448,7 +1999,7 @@
 
     // The dog looks up and wags while anyone walks past it.
     const dog = layout.optional.dog, pet = scene.pets.dog
-    if (assets?.tiles?.frames?.dog) {
+    if (dogArt && oreo.home) {
       const passing = walker => Math.abs(walker.x + 8 - dog.x - 12) <= 40 && Math.abs(walker.y + 8 - dog.y - 9) <= 30
       if ((kasey.moving && passing(kasey)) || scene.visitors.some(v => v.path && passing(v)) ||
           Object.values(scene.actors).some(actor => actor.moving && passing(actor))) pet.until = t + 700
@@ -1456,7 +2007,13 @@
         pet.up = true
         pet.wag = Math.floor(t / 350) % 2 === 0
       }
+      // Petted where he lies: head up, and a harder wag.
+      if (oreo.happy) {
+        pet.up = true
+        pet.wag = Math.floor((t - oreo.petAt) / 200) % 2 === 0
+      }
     }
+    playRoam(scene)
 
     // At the desks.
     for (const key of Object.keys(demand)) {
@@ -1530,6 +2087,8 @@
     trackParents(scene, snap)
     deriveActors(scene, demand, reduced, assets)
     deriveKasey(scene, snap, reduced, assets)
+    // The pets come after everyone: they watch the room and nobody in it waits for them.
+    stepPets(scene, demand, snap, elapsed, reduced || Boolean(calm), assets)
     whimsy(scene, demand, reduced || Boolean(calm), assets)
     if (scene.kasey.path || scene.visitors.some(v => v.path) || Object.values(scene.actors).some(a => a.moving)) {
       sound(scene, 'footstep')
@@ -1544,6 +2103,7 @@
     effectsCursor, advance, initialScene, findPath, isBlocked, standTile, anchor, bubbleLine, kaseyBubble, truncate,
     isCrew, textWidth, boardLetters, boardSlates, boardLayout,
     GAG_SLOT_MS, MAX_GAGS, MAX_PARTICLES, AHA_MS, AHA_REST_MS, WAVE_MS, gagMs, repertoire, gagsAt, gagFor,
-    workPhase, calmRoom, catBlink
+    workPhase, calmRoom, catBlink,
+    PET_MS, CAT_CYCLE_MS, CAT_AWAY_MS, CAT_SPEED, DOG_REST_MS, catTripAt, petBlocked, petMayRest, petPath
   }
 })

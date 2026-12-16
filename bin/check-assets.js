@@ -86,9 +86,15 @@ function check(dir) {
     }
     throw error
   }
-  const errors = []
+  const errors = [], notes = []
   const colors = new Set(), images = new Map()
-  function inspectImage(image) {
+  // `sheet` is given for a pet's sheet, which may be missing (the pet is then drawn in code)
+  // and which, when it is there, must be exactly `width` by `height`.
+  function inspectImage(image, sheet) {
+    if (sheet?.optional && !images.has(image) && !fs.statSync(path.join(dir, image), { throwIfNoEntry: false })) {
+      notes.push('no sheet for ' + sheet.pet + ' yet (' + image + '), drawn in code')
+      return null
+    }
     if (!images.has(image)) {
       try {
         images.set(image, decode(fs.readFileSync(path.join(dir, image)), colors))
@@ -98,6 +104,9 @@ function check(dir) {
       }
     }
     const size = images.get(image)
+    if (size && sheet && (size.width !== sheet.width || size.height !== sheet.height)) {
+      errors.push(image + ': ' + size.width + 'x' + size.height + ', expected ' + sheet.width + 'x' + sheet.height)
+    }
     return (name, rect) => {
       if (size && rect && !inside(rect, size.width, size.height)) errors.push(name + ' out of bounds')
     }
@@ -116,6 +125,7 @@ function check(dir) {
   console.log(images.size + ' PNGs, ' + colors.size + ' opaque colours, ' + Object.keys(audio).length + ' audio files')
   // Art made to an earlier footprint still passes; say so, since the room now expects another size.
   for (const note of outdated) console.log('older footprint: ' + note)
+  for (const note of notes) console.log(note)
 }
 
 if (require.main === module) {
